@@ -1,0 +1,4316 @@
+==> ./full_project_context.txt <==
+
+==> ./components/NavLink.tsx <==
+import { NavLink as RouterNavLink, NavLinkProps } from "react-router-dom";
+import { forwardRef } from "react";
+import { cn } from "@/lib/utils";
+
+interface NavLinkCompatProps extends Omit<NavLinkProps, "className"> {
+  className?: string;
+  activeClassName?: string;
+  pendingClassName?: string;
+}
+
+const NavLink = forwardRef<HTMLAnchorElement, NavLinkCompatProps>(
+  ({ className, activeClassName, pendingClassName, to, ...props }, ref) => {
+    return (
+      <RouterNavLink
+        ref={ref}
+        to={to}
+        className={({ isActive, isPending }) =>
+          cn(className, isActive && activeClassName, isPending && pendingClassName)
+        }
+        {...props}
+      />
+    );
+  },
+);
+
+NavLink.displayName = "NavLink";
+
+export { NavLink };
+
+==> ./components/layout/FormLayout.tsx <==
+import Index from '@/pages/Index';
+import { useFormData } from '@/hooks/useFormData';
+import { FORM_STEPS } from '@/data/form-steps';
+import '@/App.css';
+
+export default function FormLayout() {
+  // Use the shared formData hook - don't create separate state
+  const { formData, currentStep, setCurrentStep } = useFormData();
+
+  return (
+    <div className="app-container">
+      <div className="header">
+        <div className="header-content">
+          <div className="profile-header">
+            <img src="https://via.placeholder.com/100" alt="Avatar" className="avatar" />
+            <div className="profile-info">
+              <h1>{formData.personalInfo.name || 'Faculty Name'}</h1>
+              <p>{formData.personalInfo.department || 'Department'} • {formData.personalInfo.presentDesignation || 'Designation'}</p>
+            </div>
+          </div>
+          <div className="university-info">
+            <h2>JAYPEE UNIVERSITY OF INFORMATION TECHNOLOGY</h2>
+            <h3>Annual Self Assessment - Faculty</h3>
+            <p>For Academic Year {formData.academicYear.from} - {formData.academicYear.to}</p>
+          </div>
+        </div>
+      </div>
+
+      <div className="main-wrapper">
+        <div className="main-content">
+          <div className="sidebar">
+            <div className="sidebar-container">
+              <ul>
+                {FORM_STEPS.map((tab, index) => (
+                  <li key={tab.id}>
+                    <button
+                      onClick={() => setCurrentStep(index)}
+                      className={currentStep === index ? 'tab-button active' : 'tab-button'}
+                    >
+                      <span className="tab-icon">{tab.icon}</span>
+                      <span>{tab.title}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+
+          <div className="content-area">
+            <div className="content-card">
+              <Index />
+            </div>
+            <div className="submit-container">
+              <button type="submit" className="submit-button">
+                Submit Assessment Form
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+==> ./components/form/StepIndicator.tsx <==
+import { Check } from 'lucide-react';
+import { cn } from '@/lib/utils';
+
+interface Step {
+  id: string;
+  title: string;
+  shortTitle: string;
+}
+
+interface StepIndicatorProps {
+  steps: Step[];
+  currentStep: number;
+  onStepClick: (index: number) => void;
+}
+
+export function StepIndicator({ steps, currentStep, onStepClick }: StepIndicatorProps) {
+  return (
+    <nav className="bg-card border-b border-border py-4 px-4 overflow-x-auto no-print">
+      <div className="max-w-6xl mx-auto">
+        <div className="flex items-center gap-2 min-w-max">
+          {steps.map((step, index) => {
+            const isCompleted = index < currentStep;
+            const isCurrent = index === currentStep;
+            const isPending = index > currentStep;
+
+            return (
+              <button
+                key={step.id}
+                onClick={() => onStepClick(index)}
+                className={cn(
+                  "flex items-center gap-2 px-3 py-2 rounded-lg transition-all text-sm",
+                  "hover:bg-muted focus:outline-none focus:ring-2 focus:ring-ring",
+                  isCurrent && "bg-primary/10 text-primary font-medium",
+                  isCompleted && "text-success",
+                  isPending && "text-muted-foreground"
+                )}
+              >
+                <span
+                  className={cn(
+                    "step-indicator flex-shrink-0",
+                    isCurrent && "step-indicator-active",
+                    isCompleted && "step-indicator-completed",
+                    isPending && "step-indicator-pending"
+                  )}
+                >
+                  {isCompleted ? <Check className="w-4 h-4" /> : index + 1}
+                </span>
+                <span className="hidden md:inline whitespace-nowrap">
+                  {step.shortTitle}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </nav>
+  );
+}
+
+==> ./components/form/SelfAssessmentForm.tsx <==
+import { useCallback } from 'react';
+import { useFormData } from '@/hooks/useFormData';
+import { FormSidebar } from './FormSidebar';
+import { APIScoreCard } from './APIScoreCard';
+import { FormNavigation } from './FormNavigation';
+import { PersonalInfoSection } from './sections/PersonalInfoSection';
+import { CoursesSection } from './sections/CoursesSection';
+import { TeachingSection } from './sections/TeachingSection';
+import { ContributionsSection } from './sections/ContributionsSection';
+import { ResearchPapersSection } from './sections/ResearchPapersSection';
+import { ResearchGuidanceSection } from './sections/ResearchGuidanceSection';
+import { MembershipsSection } from './sections/MembershipsSection';
+import { SummarySection } from './sections/SummarySection';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
+import { Button } from '@/components/ui/button';
+import { SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
+import { toast } from 'sonner';
+import { Menu } from 'lucide-react';
+
+const FORM_STEPS = [
+  { id: 'personal', title: 'Personal Information', shortTitle: 'Personal' },
+  { id: 'courses', title: 'Orientation/Refresher Courses', shortTitle: 'Courses' },
+  { id: 'teaching-odd', title: 'Teaching (Odd Semester)', shortTitle: 'Teaching Odd' },
+  { id: 'teaching-even', title: 'Teaching (Even Semester)', shortTitle: 'Teaching Even' },
+  { id: 'student-activities', title: 'Student Activities', shortTitle: 'Students' },
+  { id: 'departmental', title: 'Departmental Activities', shortTitle: 'Dept.' },
+  { id: 'institute', title: 'Institute Activities', shortTitle: 'Institute' },
+  { id: 'research-papers', title: 'Research Papers', shortTitle: 'Papers' },
+  { id: 'research-guidance', title: 'Research Guidance', shortTitle: 'Guidance' },
+  { id: 'memberships', title: 'Professional Memberships', shortTitle: 'Memberships' },
+  { id: 'summary', title: 'Summary & Review', shortTitle: 'Summary' },
+];
+
+export function SelfAssessmentForm() {
+  const {
+    formData,
+    updateFormData,
+    currentStep,
+    setCurrentStep,
+    calculateAPIScores,
+    resetForm,
+  } = useFormData();
+
+  const scores = calculateAPIScores();
+
+  const handleNext = useCallback(() => {
+    if (currentStep < FORM_STEPS.length - 1) {
+      setCurrentStep(currentStep + 1);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [currentStep, setCurrentStep]);
+
+  const handlePrevious = useCallback(() => {
+    if (currentStep > 0) {
+      setCurrentStep(currentStep - 1);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [currentStep, setCurrentStep]);
+
+  const handlePrint = useCallback(() => {
+    window.print();
+  }, []);
+
+  const handleReset = useCallback(() => {
+    resetForm();
+    toast.success('Form has been reset');
+  }, [resetForm]);
+
+  const renderCurrentSection = () => {
+    switch (FORM_STEPS[currentStep].id) {
+      case 'personal':
+        return (
+          <PersonalInfoSection
+            data={formData.personalInfo}
+            academicYear={formData.academicYear}
+            onChange={(data) => updateFormData('personalInfo', data)}
+            onAcademicYearChange={(year) => updateFormData('academicYear', year)}
+          />
+        );
+      case 'courses':
+        return (
+          <CoursesSection
+            courses={formData.courses}
+            onChange={(courses) => updateFormData('courses', courses)}
+          />
+        );
+      case 'teaching-odd':
+        return (
+          <TeachingSection
+            title="Lectures/Tutorials/Practicals (Odd Semester: July - Dec)"
+            semester="odd"
+            classes={formData.teachingOddSemester}
+            onChange={(classes) => updateFormData('teachingOddSemester', classes)}
+          />
+        );
+      case 'teaching-even':
+        return (
+          <TeachingSection
+            title="Lectures/Tutorials/Practicals (Even Semester: Jan - June)"
+            semester="even"
+            classes={formData.teachingEvenSemester}
+            onChange={(classes) => updateFormData('teachingEvenSemester', classes)}
+          />
+        );
+      case 'student-activities':
+        return (
+          <ContributionsSection
+            type="student"
+            activities={formData.studentActivities}
+            onChange={(activities) => updateFormData('studentActivities', activities)}
+          />
+        );
+      case 'departmental':
+        return (
+          <ContributionsSection
+            type="departmental"
+            activities={formData.departmentalActivities}
+            onChange={(activities) => updateFormData('departmentalActivities', activities)}
+          />
+        );
+      case 'institute':
+        return (
+          <ContributionsSection
+            type="institute"
+            activities={formData.instituteActivities}
+            onChange={(activities) => updateFormData('instituteActivities', activities)}
+          />
+        );
+      case 'research-papers':
+        return (
+          <ResearchPapersSection
+            papers={formData.researchPapers}
+            onChange={(papers) => updateFormData('researchPapers', papers)}
+          />
+        );
+      case 'research-guidance':
+        return (
+          <ResearchGuidanceSection
+            guidance={formData.researchGuidance}
+            onChange={(guidance) => updateFormData('researchGuidance', guidance)}
+          />
+        );
+      case 'memberships':
+        return (
+          <MembershipsSection
+            memberships={formData.professionalMemberships}
+            onChange={(memberships) => updateFormData('professionalMemberships', memberships)}
+          />
+        );
+      case 'summary':
+        return (
+          <SummarySection
+            formData={formData}
+            scores={scores}
+            onOtherInfoChange={(value) => updateFormData('otherInformation', value)}
+            onEnclosuresChange={(value) => updateFormData('enclosures', value)}
+            onPrint={handlePrint}
+          />
+        );
+      default:
+        return null;
+    }
+  };
+
+  return (
+    <SidebarProvider>
+      <div className="min-h-screen flex w-full bg-background">
+        <FormSidebar
+          steps={FORM_STEPS}
+          currentStep={currentStep}
+          onStepClick={setCurrentStep}
+          academicYearFrom={formData.academicYear.from}
+          academicYearTo={formData.academicYear.to}
+        />
+
+        <div className="flex-1 flex flex-col min-h-screen">
+          {/* Header with sidebar trigger */}
+          <header className="h-14 flex items-center gap-4 border-b border-border px-4 bg-card no-print">
+            <SidebarTrigger className="lg:hidden">
+              <Menu className="w-5 h-5" />
+            </SidebarTrigger>
+            <div className="flex-1">
+              <h2 className="font-serif font-semibold text-foreground">
+                {FORM_STEPS[currentStep].title}
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                Step {currentStep + 1} of {FORM_STEPS.length}
+              </p>
+            </div>
+          </header>
+
+          <main className="flex-1 overflow-auto p-4 md:p-8">
+            <div className="max-w-5xl mx-auto">
+              <div className="grid grid-cols-1 xl:grid-cols-3 gap-8">
+                {/* Main Form Content */}
+                <div className="xl:col-span-2">
+                  {renderCurrentSection()}
+
+                  <AlertDialog>
+                    <FormNavigation
+                      currentStep={currentStep}
+                      totalSteps={FORM_STEPS.length}
+                      onPrevious={handlePrevious}
+                      onNext={handleNext}
+                      onPrint={handlePrint}
+                      onReset={() => {}}
+                    />
+                    <AlertDialogTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="text-destructive hover:text-destructive no-print hidden"
+                      >
+                        Reset Form
+                      </Button>
+                    </AlertDialogTrigger>
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>Reset Form?</AlertDialogTitle>
+                        <AlertDialogDescription>
+                          This will clear all entered data. This action cannot be undone.
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>Cancel</AlertDialogCancel>
+                        <AlertDialogAction onClick={handleReset}>
+                          Reset
+                        </AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
+                </div>
+
+                {/* Sidebar with API Score Card */}
+                <div className="xl:col-span-1 no-print">
+                  <APIScoreCard scores={scores} />
+                </div>
+              </div>
+            </div>
+          </main>
+        </div>
+      </div>
+    </SidebarProvider>
+  );
+}
+
+
+==> ./components/form/FormSidebar.tsx <==
+import { Check, GraduationCap, FileText } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarHeader,
+  SidebarFooter,
+} from '@/components/ui/sidebar';
+
+interface Step {
+  id: string;
+  title: string;
+  shortTitle: string;
+}
+
+interface FormSidebarProps {
+  steps: Step[];
+  currentStep: number;
+  onStepClick: (index: number) => void;
+  academicYearFrom: number;
+  academicYearTo: number;
+}
+
+export function FormSidebar({
+  steps,
+  currentStep,
+  onStepClick,
+  academicYearFrom,
+  academicYearTo,
+}: FormSidebarProps) {
+  return (
+    <Sidebar className="border-r border-border">
+      <SidebarHeader className="p-4 border-b border-border">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-lg bg-primary flex items-center justify-center">
+            <GraduationCap className="w-5 h-5 text-primary-foreground" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <h1 className="text-sm font-serif font-bold text-foreground truncate">
+              Self Assessment
+            </h1>
+            <p className="text-xs text-muted-foreground truncate">
+              JUIT Faculty
+            </p>
+          </div>
+        </div>
+        <div className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
+          <FileText className="w-3 h-3" />
+          <span>AY: {academicYearFrom} - {academicYearTo}</span>
+        </div>
+      </SidebarHeader>
+
+      <SidebarContent>
+        <SidebarGroup>
+          <SidebarGroupLabel className="text-xs font-semibold text-muted-foreground px-4 py-2">
+            Form Sections
+          </SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {steps.map((step, index) => {
+                const isCompleted = index < currentStep;
+                const isCurrent = index === currentStep;
+                const isPending = index > currentStep;
+
+                return (
+                  <SidebarMenuItem key={step.id}>
+                    <SidebarMenuButton
+                      onClick={() => onStepClick(index)}
+                      className={cn(
+                        "w-full justify-start gap-3 px-4 py-2.5 transition-all",
+                        isCurrent && "bg-primary/10 text-primary font-medium",
+                        isCompleted && "text-success",
+                        isPending && "text-muted-foreground hover:text-foreground"
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "flex items-center justify-center w-6 h-6 rounded-full text-xs font-semibold flex-shrink-0 transition-all",
+                          isCurrent && "bg-primary text-primary-foreground",
+                          isCompleted && "bg-success text-success-foreground",
+                          isPending && "bg-muted text-muted-foreground"
+                        )}
+                      >
+                        {isCompleted ? <Check className="w-3.5 h-3.5" /> : index + 1}
+                      </span>
+                      <span className="truncate text-sm">{step.title}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              })}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+      </SidebarContent>
+
+      <SidebarFooter className="p-4 border-t border-border">
+        <div className="text-xs text-muted-foreground text-center">
+          <p className="font-medium">JUIT Waknaghat</p>
+          <p className="mt-0.5">Annual Assessment</p>
+        </div>
+      </SidebarFooter>
+    </Sidebar>
+  );
+}
+
+==> ./components/form/sections/MembershipsSection.tsx <==
+import { Plus, Trash2, Award, Info } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import type { ProfessionalMembership } from '@/types/form';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+
+interface MembershipsSectionProps {
+  memberships: ProfessionalMembership[];
+  onChange: (memberships: ProfessionalMembership[]) => void;
+}
+
+export function MembershipsSection({ memberships, onChange }: MembershipsSectionProps) {
+  const addMembership = () => {
+    const newMembership: ProfessionalMembership = {
+      id: crypto.randomUUID(),
+      body: '',
+      membershipId: '',
+      role: 'member',
+      selfAssessedScore: 7,
+    };
+    onChange([...memberships, newMembership]);
+  };
+
+  const updateMembership = (id: string, updates: Partial<ProfessionalMembership>) => {
+    onChange(
+      memberships.map((m) => {
+        if (m.id === id) {
+          const updated = { ...m, ...updates };
+          updated.selfAssessedScore = updated.role === 'chairman' ? 10 : 7;
+          return updated;
+        }
+        return m;
+      })
+    );
+  };
+
+  const removeMembership = (id: string) => {
+    onChange(memberships.filter((m) => m.id !== id));
+  };
+
+  const totalScore = Math.min(
+    memberships.reduce((sum, m) => sum + m.selfAssessedScore, 0),
+    20
+  );
+
+  return (
+    <div className="form-section animate-fade-in">
+      <div className="flex items-center justify-between mb-4">
+        <h2 className="form-section-title mb-0">
+          <Award className="w-5 h-5 text-primary" />
+          Item 18: Professional Body Memberships
+        </h2>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon">
+              <Info className="w-4 h-4 text-muted-foreground" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-sm">
+            <p className="text-xs">
+              7 API per membership, 10 API per Chairmanship. Max 20 API.
+            </p>
+          </TooltipContent>
+        </Tooltip>
+      </div>
+
+      <div className="mb-4 p-3 rounded-lg bg-accent/10 border border-accent/20">
+        <div className="flex items-center justify-between">
+          <span className="text-sm font-medium text-foreground">Total API Score</span>
+          <span className="api-score-badge">{totalScore}/20</span>
+        </div>
+      </div>
+
+      <div className="space-y-3">
+        {memberships.map((membership, index) => (
+          <div
+            key={membership.id}
+            className="flex items-center gap-3 p-3 rounded-lg border border-border bg-muted/30"
+          >
+            <span className="text-sm font-medium text-muted-foreground w-6">
+              {index + 1}.
+            </span>
+
+            <div className="flex-1 grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <Label className="form-label text-xs">Professional Body</Label>
+                <Input
+                  value={membership.body}
+                  onChange={(e) => updateMembership(membership.id, { body: e.target.value })}
+                  className="form-input h-9"
+                  placeholder="e.g., ACM, IEEE, SIAM"
+                />
+              </div>
+
+              <div>
+                <Label className="form-label text-xs">Membership ID/Number</Label>
+                <Input
+                  value={membership.membershipId}
+                  onChange={(e) =>
+                    updateMembership(membership.id, { membershipId: e.target.value })
+                  }
+                  className="form-input h-9"
+                  placeholder="e.g., 7452111"
+                />
+              </div>
+
+              <div>
+                <Label className="form-label text-xs">Role</Label>
+                <Select
+                  value={membership.role}
+                  onValueChange={(v) =>
+                    updateMembership(membership.id, { role: v as 'member' | 'chairman' })
+                  }
+                >
+                  <SelectTrigger className="form-input h-9">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="member">Member (7 API)</SelectItem>
+                    <SelectItem value="chairman">Chairman (10 API)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <span className="text-sm font-semibold text-primary w-16 text-right">
+              API: {membership.selfAssessedScore}
+            </span>
+
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => removeMembership(membership.id)}
+              className="text-destructive hover:text-destructive"
+            >
+              <Trash2 className="w-4 h-4" />
+            </Button>
+          </div>
+        ))}
+      </div>
+
+      <Button onClick={addMembership} variant="outline" className="mt-4 w-full">
+        <Plus className="w-4 h-4 mr-2" />
+        Add Professional Membership
+      </Button>
+    </div>
+  );
+}
+
+==> ./components/form/sections/ResearchPapersSection.tsx <==
+import { Plus, Trash2, FileText, Info } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Textarea } from '@/components/ui/textarea';
+import type { ResearchPaper, PublicationCode } from '@/types/form';
+import { calculateResearchPaperScore } from '@/utils/apiCalculations';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+
+interface ResearchPapersSectionProps {
+  papers: ResearchPaper[];
+  onChange: (papers: ResearchPaper[]) => void;
+}
+
+const publicationCodes: { code: PublicationCode; label: string; baseScore: number }[] = [
+  { code: 'IJ', label: 'International Journal', baseScore: 15 },
+  { code: 'NJ', label: 'National Journal', baseScore: 10 },
+  { code: 'OJ', label: 'Other Journal', baseScore: 7 },
+  { code: 'IC', label: 'Int. Conference Proc.', baseScore: 10 },
+  { code: 'NC', label: 'National Conference Proc.', baseScore: 8 },
+  { code: 'LC', label: 'Local/Regional Conf.', baseScore: 6 },
+  { code: 'PN', label: 'Presented Not Published', baseScore: 4 },
+  { code: 'OA', label: 'Only Abstract Published', baseScore: 2 },
+];
+
+export function ResearchPapersSection({ papers, onChange }: ResearchPapersSectionProps) {
+  const addPaper = () => {
+    const newPaper: ResearchPaper = {
+      id: crypto.randomUUID(),
+      authors: '',
+      title: '',
+      publicationCode: 'IC',
+      authorPosition: 'first_principal',
+      totalAuthors: 1,
+      selfAssessedScore: 0,
+    };
+    onChange([...papers, newPaper]);
+  };
+
+  const updatePaper = (id: string, updates: Partial<ResearchPaper>) => {
+    onChange(
+      papers.map((p) => {
+        if (p.id === id) {
+          const updated = { ...p, ...updates };
+          updated.selfAssessedScore = calculateResearchPaperScore(updated);
+          return updated;
+        }
+        return p;
+      })
+    );
+  };
+
+  const removePaper = (id: string) => {
+    onChange(papers.filter((p) => p.id !== id));
+  };
+
+  const totalScore = Math.min(
+    papers.reduce((sum, p) => sum + p.selfAssessedScore, 0),
+    60
+  );
+
+  return (
+    <div className="form-section animate-fade-in">
+      <div className="flex items-center justify-between mb-4">
+        <h2 className="form-section-title mb-0">
+          <FileText className="w-5 h-5 text-primary" />
+          Item 14: Research Papers Published/Presented
+        </h2>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon">
+              <Info className="w-4 h-4 text-muted-foreground" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-sm">
+            <p className="text-xs">
+              IJ: 15 | NJ: 10 | IC: 10 | NC: 8 | LC: 6<br/>
+              +5 for indexed, +10/15/25 for impact factor 1-2/2-5/5+<br/>
+              Max total: 60 API
+            </p>
+          </TooltipContent>
+        </Tooltip>
+      </div>
+
+      <div className="mb-4 p-3 rounded-lg bg-accent/10 border border-accent/20">
+        <div className="flex items-center justify-between">
+          <span className="text-sm font-medium text-foreground">Total API Score</span>
+          <span className="api-score-badge">{totalScore.toFixed(1)}/60</span>
+        </div>
+      </div>
+
+      <div className="space-y-4">
+        {papers.map((paper, index) => (
+          <div
+            key={paper.id}
+            className="p-4 rounded-lg border border-border bg-muted/30"
+          >
+            <div className="flex items-center justify-between mb-4">
+              <span className="text-sm font-medium text-muted-foreground">
+                Paper #{index + 1}
+              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-semibold text-primary">
+                  API: {paper.selfAssessedScore.toFixed(1)}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => removePaper(paper.id)}
+                  className="text-destructive hover:text-destructive"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </Button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="md:col-span-2 lg:col-span-3">
+                <Label className="form-label">Authors (in order as in publication)</Label>
+                <Input
+                  value={paper.authors}
+                  onChange={(e) => updatePaper(paper.id, { authors: e.target.value })}
+                  className="form-input"
+                  placeholder="e.g., Author1, Author2, Author3"
+                />
+              </div>
+
+              <div className="md:col-span-2 lg:col-span-3">
+                <Label className="form-label">Title and Complete Reference (IEEE Style)</Label>
+                <Textarea
+                  value={paper.title}
+                  onChange={(e) => updatePaper(paper.id, { title: e.target.value })}
+                  className="form-input min-h-[80px]"
+                  placeholder="Full citation in IEEE format..."
+                />
+              </div>
+
+              <div>
+                <Label className="form-label">Publication Type</Label>
+                <Select
+                  value={paper.publicationCode}
+                  onValueChange={(v) =>
+                    updatePaper(paper.id, { publicationCode: v as PublicationCode })
+                  }
+                >
+                  <SelectTrigger className="form-input">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {publicationCodes.map((pc) => (
+                      <SelectItem key={pc.code} value={pc.code}>
+                        {pc.code} - {pc.label} ({pc.baseScore} pts)
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div>
+                <Label className="form-label">Your Author Position</Label>
+                <Select
+                  value={paper.authorPosition}
+                  onValueChange={(v) =>
+                    updatePaper(paper.id, { authorPosition: v as ResearchPaper['authorPosition'] })
+                  }
+                >
+                  <SelectTrigger className="form-input">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="first_principal">First/Principal Author</SelectItem>
+                    <SelectItem value="corresponding">Corresponding/Supervisor/Mentor</SelectItem>
+                    <SelectItem value="other">Other Author</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div>
+                <Label className="form-label">Total Authors</Label>
+                <Input
+                  type="number"
+                  value={paper.totalAuthors}
+                  onChange={(e) =>
+                    updatePaper(paper.id, { totalAuthors: parseInt(e.target.value) || 1 })
+                  }
+                  className="form-input"
+                  min={1}
+                />
+              </div>
+
+              <div className="flex items-center gap-4 pt-6">
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id={`indexed-${paper.id}`}
+                    checked={paper.isIndexed}
+                    onCheckedChange={(checked) =>
+                      updatePaper(paper.id, { isIndexed: !!checked })
+                    }
+                  />
+                  <Label htmlFor={`indexed-${paper.id}`} className="text-sm cursor-pointer">
+                    Indexed Journal (+5)
+                  </Label>
+                </div>
+              </div>
+
+              <div>
+                <Label className="form-label">Impact Factor (if any)</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  value={paper.impactFactor || ''}
+                  onChange={(e) =>
+                    updatePaper(paper.id, { impactFactor: parseFloat(e.target.value) || undefined })
+                  }
+                  className="form-input"
+                  placeholder="e.g., 8.171"
+                />
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <Button onClick={addPaper} variant="outline" className="mt-4 w-full">
+        <Plus className="w-4 h-4 mr-2" />
+        Add Research Paper
+      </Button>
+    </div>
+  );
+}
+
+==> ./components/form/sections/SummarySection.tsx <==
+import { Award, User, BookOpen, GraduationCap, FileText, Users, Printer, Download } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import { Label } from '@/components/ui/label';
+import type { FormData, APIScores } from '@/types/form';
+
+interface SummarySectionProps {
+  formData: FormData;
+  scores: APIScores;
+  onOtherInfoChange: (value: string) => void;
+  onEnclosuresChange: (value: string) => void;
+  onPrint: () => void;
+}
+
+export function SummarySection({
+  formData,
+  scores,
+  onOtherInfoChange,
+  onEnclosuresChange,
+  onPrint,
+}: SummarySectionProps) {
+  const { personalInfo, academicYear } = formData;
+
+  const scoreCategories = [
+    { icon: BookOpen, label: 'Courses & Programs', score: scores.courses },
+    { icon: GraduationCap, label: 'Teaching (Odd Semester)', score: scores.teachingOdd, max: 30 },
+    { icon: GraduationCap, label: 'Teaching (Even Semester)', score: scores.teachingEven, max: 30 },
+    { icon: BookOpen, label: 'Knowledge Resources', score: scores.knowledgeResources, max: 35 },
+    { icon: Users, label: 'Project Guidance & Examination', score: scores.projectGuidance + scores.examinationDuties, max: 30 },
+    { icon: Users, label: 'Student Activities (13A)', score: scores.studentActivities, max: 20 },
+    { icon: Users, label: 'Departmental Activities (13B)', score: scores.departmentalActivities, max: 20 },
+    { icon: Users, label: 'Institute Activities (13C)', score: scores.instituteActivities, max: 20 },
+    { icon: FileText, label: 'Research Papers', score: scores.researchPapers, max: 60 },
+    { icon: FileText, label: 'Books & Chapters', score: scores.books },
+    { icon: FileText, label: 'Research Projects', score: scores.researchProjects },
+    { icon: Users, label: 'Research Guidance', score: scores.researchGuidance },
+    { icon: Award, label: 'Professional Memberships', score: scores.professionalMemberships, max: 20 },
+  ];
+
+  return (
+    <div className="space-y-6 animate-fade-in">
+      {/* Summary Header */}
+      <div className="form-section bg-primary text-primary-foreground">
+        <div className="flex items-center gap-4">
+          <div className="w-16 h-16 rounded-xl bg-primary-foreground/10 flex items-center justify-center">
+            <User className="w-8 h-8" />
+          </div>
+          <div>
+            <h2 className="text-2xl font-serif font-bold">{personalInfo.name || 'Faculty Name'}</h2>
+            <p className="opacity-80">
+              {personalInfo.department || 'Department'} • {personalInfo.presentDesignation || 'Designation'}
+            </p>
+            <p className="text-sm opacity-70">
+              Academic Year: {academicYear.from} - {academicYear.to}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Total Score Card */}
+      <div className="form-section">
+        <div className="flex items-center justify-between mb-6">
+          <h3 className="form-section-title mb-0">
+            <Award className="w-5 h-5 text-accent" />
+            Total API Score Summary
+          </h3>
+          <div className="text-right">
+            <div className="text-4xl font-bold text-primary">{scores.total}</div>
+            <div className="text-sm text-muted-foreground">Total Points</div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {scoreCategories.map((cat) => (
+            <div
+              key={cat.label}
+              className="flex items-center justify-between p-3 rounded-lg bg-muted/50 border border-border"
+            >
+              <div className="flex items-center gap-2">
+                <cat.icon className="w-4 h-4 text-primary" />
+                <span className="text-sm text-foreground">{cat.label}</span>
+              </div>
+              <div className="flex items-center gap-1">
+                <span className="font-semibold text-foreground">{cat.score.toFixed(1)}</span>
+                {cat.max && (
+                  <span className="text-xs text-muted-foreground">/{cat.max}</span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Additional Information */}
+      <div className="form-section">
+        <h3 className="form-section-title">
+          <FileText className="w-5 h-5 text-primary" />
+          Item 19: Any Other Information
+        </h3>
+        <Textarea
+          value={formData.otherInformation}
+          onChange={(e) => onOtherInfoChange(e.target.value)}
+          className="form-input min-h-[100px]"
+          placeholder="Any additional information, patents, technology transfers, products developed, etc."
+        />
+        <p className="text-xs text-muted-foreground mt-2">
+          Up to 30 API points may be awarded. 30/50 API for National/International patents or technology transfers.
+        </p>
+      </div>
+
+      {/* Enclosures */}
+      <div className="form-section">
+        <h3 className="form-section-title">
+          <FileText className="w-5 h-5 text-primary" />
+          Item 20: List of Enclosures
+        </h3>
+        <Textarea
+          value={formData.enclosures}
+          onChange={(e) => onEnclosuresChange(e.target.value)}
+          className="form-input min-h-[80px]"
+          placeholder="List all supporting documents attached..."
+        />
+      </div>
+
+      {/* Certification & Actions */}
+      <div className="form-section">
+        <div className="p-4 rounded-lg bg-muted/50 border border-border mb-6">
+          <p className="text-sm text-foreground">
+            <strong>Certification:</strong> I certify that the above data is correct and I shall be 
+            responsible for any inaccurate/incorrect data and shall be liable for suitable action 
+            for the same, as decided by the authorities.
+          </p>
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-3">
+          <Button onClick={onPrint} className="flex-1">
+            <Printer className="w-4 h-4 mr-2" />
+            Print Form
+          </Button>
+          <Button variant="outline" className="flex-1">
+            <Download className="w-4 h-4 mr-2" />
+            Export PDF
+          </Button>
+        </div>
+      </div>
+
+      {/* HoD/Dean/VC Remarks Section (for print) */}
+      <div className="form-section print-only">
+        <h3 className="font-semibold mb-4">For Official Use</h3>
+        
+        <div className="space-y-6">
+          <div>
+            <Label className="form-label">Overall Remarks of HoD:</Label>
+            <p className="mt-1">Total API Score as verified by me is ___________________.</p>
+            <div className="mt-4 border-b border-dashed border-muted-foreground pb-8">
+              <p className="text-right text-sm">(Signature of HoD with Date)</p>
+            </div>
+          </div>
+
+          <div>
+            <Label className="form-label">Overall Remarks of Dean (Academic & Research), including student Feedback:</Label>
+            <div className="mt-4 border-b border-dashed border-muted-foreground pb-8">
+              <p className="text-right text-sm">(Signature of Dean (A & R))</p>
+            </div>
+          </div>
+
+          <div>
+            <Label className="form-label">Remarks of Vice Chancellor:</Label>
+            <div className="mt-4 border-b border-dashed border-muted-foreground pb-8">
+              <p className="text-right text-sm">(Signature of VC)</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+==> ./components/form/sections/ContributionsSection.tsx <==
+import { Plus, Trash2, Users, Info } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import type { ContributionActivity } from '@/types/form';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+
+type ContributionType = 'student' | 'departmental' | 'institute';
+
+interface ContributionsSectionProps {
+  type: ContributionType;
+  activities: ContributionActivity[];
+  onChange: (activities: ContributionActivity[]) => void;
+}
+
+const typeConfig = {
+  student: {
+    title: 'Item 13(A): Student Extra & Co-Curricular Activities',
+    icon: Users,
+    tooltip: '5 API per activity, 10 API for lead role. Max 20 API.',
+    showLeadRole: true,
+    showCapacity: false,
+  },
+  departmental: {
+    title: 'Item 13(B): Departmental Activities & Development',
+    icon: Users,
+    tooltip: '5 API as In-charge/Chairman, 3 API as Member. Max 20 API.',
+    showLeadRole: false,
+    showCapacity: true,
+  },
+  institute: {
+    title: 'Item 13(C): Institute Activities & Development',
+    icon: Users,
+    tooltip: '10 API for Director/Dean/HoD positions, 5 API for committee membership. Max 20 API.',
+    showLeadRole: true,
+    showCapacity: false,
+  },
+};
+
+export function ContributionsSection({ type, activities, onChange }: ContributionsSectionProps) {
+  const config = typeConfig[type];
+  const IconComponent = config.icon;
+
+  const addActivity = () => {
+    const newActivity: ContributionActivity = {
+      id: crypto.randomUUID(),
+      activity: '',
+      selfAssessedScore: type === 'departmental' ? 3 : 5,
+    };
+    onChange([...activities, newActivity]);
+  };
+
+  const updateActivity = (id: string, updates: Partial<ContributionActivity>) => {
+    onChange(
+      activities.map((a) => {
+        if (a.id === id) {
+          const updated = { ...a, ...updates };
+          // Auto-calculate score
+          if (type === 'student' || type === 'institute') {
+            updated.selfAssessedScore = updated.isLeadRole ? 10 : 5;
+          } else if (type === 'departmental') {
+            updated.selfAssessedScore = updated.capacity === 'incharge_chairman' ? 5 : 3;
+          }
+          return updated;
+        }
+        return a;
+      })
+    );
+  };
+
+  const removeActivity = (id: string) => {
+    onChange(activities.filter((a) => a.id !== id));
+  };
+
+  const totalScore = Math.min(
+    activities.reduce((sum, a) => sum + a.selfAssessedScore, 0),
+    20
+  );
+
+  return (
+    <div className="form-section animate-fade-in">
+      <div className="flex items-center justify-between mb-4">
+        <h2 className="form-section-title mb-0">
+          <IconComponent className="w-5 h-5 text-primary" />
+          {config.title}
+        </h2>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon">
+              <Info className="w-4 h-4 text-muted-foreground" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-sm">
+            <p className="text-xs">{config.tooltip}</p>
+          </TooltipContent>
+        </Tooltip>
+      </div>
+
+      <div className="mb-4 p-3 rounded-lg bg-accent/10 border border-accent/20">
+        <div className="flex items-center justify-between">
+          <span className="text-sm font-medium text-foreground">Total API Score</span>
+          <span className="api-score-badge">{totalScore}/20</span>
+        </div>
+      </div>
+
+      <div className="space-y-3">
+        {activities.map((activity, index) => (
+          <div
+            key={activity.id}
+            className="flex items-center gap-3 p-3 rounded-lg border border-border bg-muted/30"
+          >
+            <span className="text-sm font-medium text-muted-foreground w-6">
+              {index + 1}.
+            </span>
+            <div className="flex-1">
+              <Input
+                value={activity.activity}
+                onChange={(e) => updateActivity(activity.id, { activity: e.target.value })}
+                className="form-input"
+                placeholder="Describe the activity..."
+              />
+            </div>
+
+            {config.showLeadRole && (
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id={`lead-${activity.id}`}
+                  checked={activity.isLeadRole}
+                  onCheckedChange={(checked) =>
+                    updateActivity(activity.id, { isLeadRole: !!checked })
+                  }
+                />
+                <Label htmlFor={`lead-${activity.id}`} className="text-sm whitespace-nowrap cursor-pointer">
+                  Lead Role
+                </Label>
+              </div>
+            )}
+
+            {config.showCapacity && (
+              <Select
+                value={activity.capacity || 'member'}
+                onValueChange={(v) =>
+                  updateActivity(activity.id, { capacity: v as 'incharge_chairman' | 'member' })
+                }
+              >
+                <SelectTrigger className="form-input w-40">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="incharge_chairman">In-charge/Chairman</SelectItem>
+                  <SelectItem value="member">Member</SelectItem>
+                </SelectContent>
+              </Select>
+            )}
+
+            <span className="text-sm font-semibold text-primary w-16 text-right">
+              API: {activity.selfAssessedScore}
+            </span>
+
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => removeActivity(activity.id)}
+              className="text-destructive hover:text-destructive"
+            >
+              <Trash2 className="w-4 h-4" />
+            </Button>
+          </div>
+        ))}
+      </div>
+
+      <Button onClick={addActivity} variant="outline" className="mt-4 w-full">
+        <Plus className="w-4 h-4 mr-2" />
+        Add Activity
+      </Button>
+    </div>
+  );
+}
+
+==> ./components/form/sections/PersonalInfoSection.tsx <==
+import { User } from 'lucide-react';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import type { PersonalInfo } from '@/types/form';
+
+interface PersonalInfoSectionProps {
+  data: PersonalInfo;
+  academicYear: { from: number; to: number };
+  onChange: (data: PersonalInfo) => void;
+  onAcademicYearChange: (year: { from: number; to: number }) => void;
+}
+
+export function PersonalInfoSection({
+  data,
+  academicYear,
+  onChange,
+  onAcademicYearChange,
+}: PersonalInfoSectionProps) {
+  const handleChange = (field: keyof PersonalInfo, value: string) => {
+    onChange({ ...data, [field]: value });
+  };
+
+  return (
+    <div className="form-section animate-fade-in">
+      <h2 className="form-section-title">
+        <User className="w-5 h-5 text-primary" />
+        Personal Information (Items 1-10)
+      </h2>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="md:col-span-2">
+          <Label className="form-label">Academic Year</Label>
+          <div className="flex items-center gap-2">
+            <Input
+              type="number"
+              value={academicYear.from}
+              onChange={(e) =>
+                onAcademicYearChange({ ...academicYear, from: parseInt(e.target.value) })
+              }
+              className="form-input w-24"
+              min={2000}
+              max={2100}
+            />
+            <span className="text-muted-foreground">-</span>
+            <Input
+              type="number"
+              value={academicYear.to}
+              onChange={(e) =>
+                onAcademicYearChange({ ...academicYear, to: parseInt(e.target.value) })
+              }
+              className="form-input w-24"
+              min={2000}
+              max={2100}
+            />
+          </div>
+        </div>
+
+        <div>
+          <Label className="form-label">1. Name</Label>
+          <Input
+            value={data.name}
+            onChange={(e) => handleChange('name', e.target.value)}
+            className="form-input"
+            placeholder="Enter full name"
+          />
+        </div>
+
+        <div>
+          <Label className="form-label">2. Department</Label>
+          <Input
+            value={data.department}
+            onChange={(e) => handleChange('department', e.target.value)}
+            className="form-input"
+            placeholder="e.g., CSE & IT"
+          />
+        </div>
+
+        <div>
+          <Label className="form-label">3. Qualifications</Label>
+          <Input
+            value={data.qualifications}
+            onChange={(e) => handleChange('qualifications', e.target.value)}
+            className="form-input"
+            placeholder="e.g., PhD"
+          />
+        </div>
+
+        <div>
+          <Label className="form-label">4. Present Designation</Label>
+          <Input
+            value={data.presentDesignation}
+            onChange={(e) => handleChange('presentDesignation', e.target.value)}
+            className="form-input"
+            placeholder="e.g., AP (SG)"
+          />
+        </div>
+
+        <div>
+          <Label className="form-label">5. University Joining Date</Label>
+          <Input
+            type="date"
+            value={data.universityJoiningDate}
+            onChange={(e) => handleChange('universityJoiningDate', e.target.value)}
+            className="form-input"
+          />
+        </div>
+
+        <div>
+          <Label className="form-label">6. First Designation</Label>
+          <Input
+            value={data.firstDesignation}
+            onChange={(e) => handleChange('firstDesignation', e.target.value)}
+            className="form-input"
+            placeholder="e.g., AP (SG)"
+          />
+        </div>
+
+        <div className="md:col-span-2">
+          <Label className="form-label">7. Present Pay Scale & Pay</Label>
+          <Input
+            value={data.payScaleAndPay}
+            onChange={(e) => handleChange('payScaleAndPay', e.target.value)}
+            className="form-input"
+            placeholder="e.g., 32500 (Basic), 119758 (Gross)"
+          />
+        </div>
+
+        <div className="md:col-span-2">
+          <Label className="form-label">8. Areas of Specialization and Current Interest</Label>
+          <Textarea
+            value={data.areasOfSpecialization}
+            onChange={(e) => handleChange('areasOfSpecialization', e.target.value)}
+            className="form-input min-h-[80px]"
+            placeholder="e.g., Complex Systems and Machine Learning"
+          />
+        </div>
+
+        <div className="md:col-span-2">
+          <Label className="form-label">9. Additional Qualification Acquired During the Year</Label>
+          <Textarea
+            value={data.additionalQualification}
+            onChange={(e) => handleChange('additionalQualification', e.target.value)}
+            className="form-input min-h-[80px]"
+            placeholder="Enter details or NA"
+          />
+        </div>
+
+        <div className="md:col-span-2">
+          <Label className="form-label">10. Pursuing Higher Studies (Give full details)</Label>
+          <Textarea
+            value={data.pursuingHigherStudies}
+            onChange={(e) => handleChange('pursuingHigherStudies', e.target.value)}
+            className="form-input min-h-[80px]"
+            placeholder="Enter details or NA"
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+==> ./components/form/sections/CoursesSection.tsx <==
+import { Plus, Trash2, BookOpen, Info } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Checkbox } from '@/components/ui/checkbox';
+import type { Course } from '@/types/form';
+import { calculateCourseAPIScore } from '@/utils/apiCalculations';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+
+interface CoursesSectionProps {
+  courses: Course[];
+  onChange: (courses: Course[]) => void;
+}
+
+export function CoursesSection({ courses, onChange }: CoursesSectionProps) {
+  const addCourse = () => {
+    const newCourse: Course = {
+      id: crypto.randomUUID(),
+      title: '',
+      dates: '',
+      sponsoringAgency: '',
+      attendedOrOrganized: 'attended',
+      programDuration: 'less_than_week',
+      programType: 'fdp',
+      selfAssessedScore: 0,
+    };
+    onChange([...courses, newCourse]);
+  };
+
+  const updateCourse = (id: string, updates: Partial<Course>) => {
+    onChange(
+      courses.map((c) => {
+        if (c.id === id) {
+          const updated = { ...c, ...updates };
+          updated.selfAssessedScore = calculateCourseAPIScore(updated);
+          return updated;
+        }
+        return c;
+      })
+    );
+  };
+
+  const removeCourse = (id: string) => {
+    onChange(courses.filter((c) => c.id !== id));
+  };
+
+  const totalScore = courses.reduce((sum, c) => sum + c.selfAssessedScore, 0);
+
+  return (
+    <div className="form-section animate-fade-in">
+      <div className="flex items-center justify-between mb-4">
+        <h2 className="form-section-title mb-0">
+          <BookOpen className="w-5 h-5 text-primary" />
+          Item 11: Orientation/Refresher Courses, FDPs, Seminars, etc.
+        </h2>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon">
+              <Info className="w-4 h-4 text-muted-foreground" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-sm">
+            <p className="text-xs">
+              <strong>Attended:</strong> 1/3/5 API for &lt;1 week/1 week/2+ weeks.<br/>
+              <strong>Organized:</strong> 5/10/20 API + 5 for Chief Organizer.
+            </p>
+          </TooltipContent>
+        </Tooltip>
+      </div>
+
+      <div className="mb-4 p-3 rounded-lg bg-accent/10 border border-accent/20">
+        <div className="flex items-center justify-between">
+          <span className="text-sm font-medium text-foreground">
+            Total API Score for Courses
+          </span>
+          <span className="api-score-badge">{totalScore}</span>
+        </div>
+      </div>
+
+      <div className="space-y-4">
+        {courses.map((course, index) => (
+          <div
+            key={course.id}
+            className="p-4 rounded-lg border border-border bg-muted/30"
+          >
+            <div className="flex items-center justify-between mb-4">
+              <span className="text-sm font-medium text-muted-foreground">
+                Course #{index + 1}
+              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-semibold text-primary">
+                  API: {course.selfAssessedScore}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => removeCourse(course.id)}
+                  className="text-destructive hover:text-destructive"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </Button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="md:col-span-2 lg:col-span-3">
+                <Label className="form-label">Title</Label>
+                <Input
+                  value={course.title}
+                  onChange={(e) => updateCourse(course.id, { title: e.target.value })}
+                  className="form-input"
+                  placeholder="e.g., FDP on AI/ML/DL"
+                />
+              </div>
+
+              <div>
+                <Label className="form-label">Dates/Duration</Label>
+                <Input
+                  value={course.dates}
+                  onChange={(e) => updateCourse(course.id, { dates: e.target.value })}
+                  className="form-input"
+                  placeholder="e.g., 20-02-23 to 24-02-23"
+                />
+              </div>
+
+              <div>
+                <Label className="form-label">Sponsoring Agency & Place</Label>
+                <Input
+                  value={course.sponsoringAgency}
+                  onChange={(e) =>
+                    updateCourse(course.id, { sponsoringAgency: e.target.value })
+                  }
+                  className="form-input"
+                  placeholder="e.g., NIT, Jalandhar"
+                />
+              </div>
+
+              <div>
+                <Label className="form-label">Program Type</Label>
+                <Select
+                  value={course.programType}
+                  onValueChange={(v) => updateCourse(course.id, { programType: v as Course['programType'] })}
+                >
+                  <SelectTrigger className="form-input">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="orientation">Orientation</SelectItem>
+                    <SelectItem value="refresher">Refresher Course</SelectItem>
+                    <SelectItem value="summer_winter_school">Summer/Winter School</SelectItem>
+                    <SelectItem value="fdp">Faculty Development Programme</SelectItem>
+                    <SelectItem value="seminar_conference_workshop">Seminar/Conference/Workshop</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div>
+                <Label className="form-label">Attended / Organized</Label>
+                <Select
+                  value={course.attendedOrOrganized}
+                  onValueChange={(v) =>
+                    updateCourse(course.id, { attendedOrOrganized: v as 'attended' | 'organized' })
+                  }
+                >
+                  <SelectTrigger className="form-input">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="attended">Attended</SelectItem>
+                    <SelectItem value="organized">Organized</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div>
+                <Label className="form-label">Program Duration</Label>
+                <Select
+                  value={course.programDuration}
+                  onValueChange={(v) =>
+                    updateCourse(course.id, { programDuration: v as Course['programDuration'] })
+                  }
+                >
+                  <SelectTrigger className="form-input">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="less_than_week">Less than 1 week</SelectItem>
+                    <SelectItem value="one_week">1 week</SelectItem>
+                    <SelectItem value="two_plus_weeks">2+ weeks</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {course.attendedOrOrganized === 'organized' && (
+                <div>
+                  <Label className="form-label">Organizer Role</Label>
+                  <Select
+                    value={course.organizerRole || 'member'}
+                    onValueChange={(v) =>
+                      updateCourse(course.id, { organizerRole: v as 'chief' | 'member' })
+                    }
+                  >
+                    <SelectTrigger className="form-input">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="chief">Chief/Principal Organizer</SelectItem>
+                      <SelectItem value="member">Member</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+
+              {course.programType === 'seminar_conference_workshop' && course.attendedOrOrganized === 'attended' && (
+                <div className="flex items-center gap-2 pt-6">
+                  <Checkbox
+                    id={`presentation-${course.id}`}
+                    checked={course.withPresentation}
+                    onCheckedChange={(checked) =>
+                      updateCourse(course.id, { withPresentation: !!checked })
+                    }
+                  />
+                  <Label htmlFor={`presentation-${course.id}`} className="text-sm cursor-pointer">
+                    With Presentation
+                  </Label>
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <Button onClick={addCourse} variant="outline" className="mt-4 w-full">
+        <Plus className="w-4 h-4 mr-2" />
+        Add Course/Program
+      </Button>
+    </div>
+  );
+}
+
+
+==> ./components/form/sections/TeachingSection.tsx <==
+import { Plus, Trash2, GraduationCap, Info } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import type { TeachingClass } from '@/types/form';
+import { calculateTeachingAPIScore } from '@/utils/apiCalculations';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+
+interface TeachingSectionProps {
+  title: string;
+  semester: 'odd' | 'even';
+  classes: TeachingClass[];
+  onChange: (classes: TeachingClass[]) => void;
+}
+
+export function TeachingSection({ title, semester, classes, onChange }: TeachingSectionProps) {
+  const addClass = () => {
+    const newClass: TeachingClass = {
+      id: crypto.randomUUID(),
+      courseCode: '',
+      courseTitle: '',
+      contactHoursPerWeek: 0,
+      scheduledHours: 0,
+      engagedHours: 0,
+      selfAssessedScore: 0,
+    };
+    onChange([...classes, newClass]);
+  };
+
+  const updateClass = (id: string, updates: Partial<TeachingClass>) => {
+    onChange(
+      classes.map((c) => {
+        if (c.id === id) {
+          const updated = { ...c, ...updates };
+          updated.selfAssessedScore = calculateTeachingAPIScore(
+            updated.scheduledHours,
+            updated.engagedHours
+          );
+          return updated;
+        }
+        return c;
+      })
+    );
+  };
+
+  const removeClass = (id: string) => {
+    onChange(classes.filter((c) => c.id !== id));
+  };
+
+  const totalScore = Math.min(
+    classes.reduce((sum, c) => sum + c.selfAssessedScore, 0),
+    30
+  );
+
+  return (
+    <div className="form-section animate-fade-in">
+      <div className="flex items-center justify-between mb-4">
+        <h2 className="form-section-title mb-0">
+          <GraduationCap className="w-5 h-5 text-primary" />
+          Item 12.1: {title}
+        </h2>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon">
+              <Info className="w-4 h-4 text-muted-foreground" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-sm">
+            <p className="text-xs">
+              ≥95% engaged: 25 API | 80-95%: 15-25 API (linear) | &lt;80%: 0 API<br/>
+              +5 API for excess classes. Max total: 30
+            </p>
+          </TooltipContent>
+        </Tooltip>
+      </div>
+
+      <div className="mb-4 p-3 rounded-lg bg-accent/10 border border-accent/20">
+        <div className="flex items-center justify-between">
+          <span className="text-sm font-medium text-foreground">
+            Total API Score ({semester === 'odd' ? 'Odd' : 'Even'} Semester)
+          </span>
+          <span className="api-score-badge">{totalScore}/30</span>
+        </div>
+      </div>
+
+      {classes.length > 0 && (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[700px]">
+            <thead>
+              <tr className="table-header">
+                <th className="table-cell text-left">Course Code</th>
+                <th className="table-cell text-left">Course Title</th>
+                <th className="table-cell text-center">Hrs/Week</th>
+                <th className="table-cell text-center">Scheduled</th>
+                <th className="table-cell text-center">Engaged</th>
+                <th className="table-cell text-center">%</th>
+                <th className="table-cell text-center">API</th>
+                <th className="table-cell text-center w-10"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {classes.map((cls) => {
+                const percentage =
+                  cls.scheduledHours > 0
+                    ? Math.round((cls.engagedHours / cls.scheduledHours) * 100)
+                    : 0;
+
+                return (
+                  <tr key={cls.id} className="hover:bg-muted/50">
+                    <td className="table-cell">
+                      <Input
+                        value={cls.courseCode}
+                        onChange={(e) =>
+                          updateClass(cls.id, { courseCode: e.target.value })
+                        }
+                        className="form-input h-8 text-sm"
+                        placeholder="e.g., 19B17CI111"
+                      />
+                    </td>
+                    <td className="table-cell">
+                      <Input
+                        value={cls.courseTitle}
+                        onChange={(e) =>
+                          updateClass(cls.id, { courseTitle: e.target.value })
+                        }
+                        className="form-input h-8 text-sm"
+                        placeholder="Course title"
+                      />
+                    </td>
+                    <td className="table-cell">
+                      <Input
+                        type="number"
+                        value={cls.contactHoursPerWeek || ''}
+                        onChange={(e) =>
+                          updateClass(cls.id, {
+                            contactHoursPerWeek: parseInt(e.target.value) || 0,
+                          })
+                        }
+                        className="form-input h-8 text-sm text-center w-16"
+                        min={0}
+                      />
+                    </td>
+                    <td className="table-cell">
+                      <Input
+                        type="number"
+                        value={cls.scheduledHours || ''}
+                        onChange={(e) =>
+                          updateClass(cls.id, {
+                            scheduledHours: parseInt(e.target.value) || 0,
+                          })
+                        }
+                        className="form-input h-8 text-sm text-center w-20"
+                        min={0}
+                      />
+                    </td>
+                    <td className="table-cell">
+                      <Input
+                        type="number"
+                        value={cls.engagedHours || ''}
+                        onChange={(e) =>
+                          updateClass(cls.id, {
+                            engagedHours: parseInt(e.target.value) || 0,
+                          })
+                        }
+                        className="form-input h-8 text-sm text-center w-20"
+                        min={0}
+                      />
+                    </td>
+                    <td className="table-cell text-center">
+                      <span
+                        className={`text-sm font-medium ${
+                          percentage >= 95
+                            ? 'text-success'
+                            : percentage >= 80
+                            ? 'text-accent'
+                            : 'text-destructive'
+                        }`}
+                      >
+                        {percentage}%
+                      </span>
+                    </td>
+                    <td className="table-cell text-center">
+                      <span className="font-semibold text-primary">
+                        {cls.selfAssessedScore.toFixed(1)}
+                      </span>
+                    </td>
+                    <td className="table-cell text-center">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => removeClass(cls.id)}
+                        className="text-destructive hover:text-destructive h-8 w-8"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </Button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <Button onClick={addClass} variant="outline" className="mt-4 w-full">
+        <Plus className="w-4 h-4 mr-2" />
+        Add Class
+      </Button>
+    </div>
+  );
+}
+
+==> ./components/form/sections/ResearchGuidanceSection.tsx <==
+import { Plus, Trash2, Users, Info } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import type { ResearchGuidance } from '@/types/form';
+import { calculateResearchGuidanceScore } from '@/utils/apiCalculations';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+
+interface ResearchGuidanceSectionProps {
+  guidance: ResearchGuidance[];
+  onChange: (guidance: ResearchGuidance[]) => void;
+}
+
+export function ResearchGuidanceSection({ guidance, onChange }: ResearchGuidanceSectionProps) {
+  const addGuidance = () => {
+    const newGuidance: ResearchGuidance = {
+      id: crypto.randomUUID(),
+      enrollmentNo: '',
+      studentName: '',
+      thesisTitle: '',
+      jointSupervisors: '',
+      level: 'phd',
+      status: 'ongoing',
+      selfAssessedScore: 0,
+    };
+    onChange([...guidance, newGuidance]);
+  };
+
+  const updateGuidance = (id: string, updates: Partial<ResearchGuidance>) => {
+    onChange(
+      guidance.map((g) => {
+        if (g.id === id) {
+          const updated = { ...g, ...updates };
+          updated.selfAssessedScore = calculateResearchGuidanceScore(updated);
+          return updated;
+        }
+        return g;
+      })
+    );
+  };
+
+  const removeGuidance = (id: string) => {
+    onChange(guidance.filter((g) => g.id !== id));
+  };
+
+  const totalScore = guidance.reduce((sum, g) => sum + g.selfAssessedScore, 0);
+
+  return (
+    <div className="form-section animate-fade-in">
+      <div className="flex items-center justify-between mb-4">
+        <h2 className="form-section-title mb-0">
+          <Users className="w-5 h-5 text-primary" />
+          Item 17: Research Guidance
+        </h2>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon">
+              <Info className="w-4 h-4 text-muted-foreground" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-sm">
+            <p className="text-xs">
+              PhD awarded: 10 | PhD submitted: 7 | Ongoing PhD &gt;6 months: 3<br/>
+              M.Tech/M.Phil/DD/MS awarded: 5
+            </p>
+          </TooltipContent>
+        </Tooltip>
+      </div>
+
+      <div className="mb-4 p-3 rounded-lg bg-accent/10 border border-accent/20">
+        <div className="flex items-center justify-between">
+          <span className="text-sm font-medium text-foreground">Total API Score</span>
+          <span className="api-score-badge">{totalScore.toFixed(1)}</span>
+        </div>
+      </div>
+
+      <div className="space-y-4">
+        {guidance.map((g, index) => (
+          <div
+            key={g.id}
+            className="p-4 rounded-lg border border-border bg-muted/30"
+          >
+            <div className="flex items-center justify-between mb-4">
+              <span className="text-sm font-medium text-muted-foreground">
+                Student #{index + 1}
+              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-semibold text-primary">
+                  API: {g.selfAssessedScore.toFixed(1)}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => removeGuidance(g.id)}
+                  className="text-destructive hover:text-destructive"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </Button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div>
+                <Label className="form-label">Enrollment No.</Label>
+                <Input
+                  value={g.enrollmentNo}
+                  onChange={(e) => updateGuidance(g.id, { enrollmentNo: e.target.value })}
+                  className="form-input"
+                  placeholder="e.g., 21PHD001"
+                />
+              </div>
+
+              <div>
+                <Label className="form-label">Student Name</Label>
+                <Input
+                  value={g.studentName}
+                  onChange={(e) => updateGuidance(g.id, { studentName: e.target.value })}
+                  className="form-input"
+                  placeholder="Full name"
+                />
+              </div>
+
+              <div>
+                <Label className="form-label">Level</Label>
+                <Select
+                  value={g.level}
+                  onValueChange={(v) =>
+                    updateGuidance(g.id, { level: v as ResearchGuidance['level'] })
+                  }
+                >
+                  <SelectTrigger className="form-input">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="phd">PhD</SelectItem>
+                    <SelectItem value="dd">D.D.</SelectItem>
+                    <SelectItem value="mtech">M.Tech</SelectItem>
+                    <SelectItem value="mphil">M.Phil</SelectItem>
+                    <SelectItem value="ms">M.S.</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="md:col-span-2 lg:col-span-3">
+                <Label className="form-label">Thesis/Dissertation Title</Label>
+                <Input
+                  value={g.thesisTitle}
+                  onChange={(e) => updateGuidance(g.id, { thesisTitle: e.target.value })}
+                  className="form-input"
+                  placeholder="Research title"
+                />
+              </div>
+
+              <div>
+                <Label className="form-label">Joint Supervisors (comma-separated)</Label>
+                <Input
+                  value={g.jointSupervisors}
+                  onChange={(e) =>
+                    updateGuidance(g.id, { jointSupervisors: e.target.value })
+                  }
+                  className="form-input"
+                  placeholder="e.g., Prof. Sakshi, Prof. Harish"
+                />
+              </div>
+
+              <div>
+                <Label className="form-label">Status</Label>
+                <Select
+                  value={g.status}
+                  onValueChange={(v) =>
+                    updateGuidance(g.id, { status: v as ResearchGuidance['status'] })
+                  }
+                >
+                  <SelectTrigger className="form-input">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="completed">Completed (Degree Awarded)</SelectItem>
+                    <SelectItem value="submitted">Thesis Submitted</SelectItem>
+                    <SelectItem value="ongoing">Ongoing</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {g.status === 'ongoing' && (
+                <div>
+                  <Label className="form-label">Duration (months)</Label>
+                  <Input
+                    type="number"
+                    value={g.ongoingDuration || ''}
+                    onChange={(e) =>
+                      updateGuidance(g.id, { ongoingDuration: parseInt(e.target.value) || 0 })
+                    }
+                    className="form-input"
+                    min={0}
+                    placeholder="e.g., 12"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <Button onClick={addGuidance} variant="outline" className="mt-4 w-full">
+        <Plus className="w-4 h-4 mr-2" />
+        Add Research Guidance Entry
+      </Button>
+    </div>
+  );
+}
+
+==> ./components/form/FormNavigation.tsx <==
+import { Button } from '@/components/ui/button';
+import { ChevronLeft, ChevronRight, Printer } from 'lucide-react';
+
+interface FormNavigationProps {
+  currentStep: number;
+  totalSteps: number;
+  onPrevious: () => void;
+  onNext: () => void;
+  onPrint: () => void;
+  onReset: () => void;
+  isReadOnly?: boolean;
+}
+
+export function FormNavigation({
+  currentStep,
+  totalSteps,
+  onPrevious,
+  onNext,
+  onPrint,
+  onReset,
+  isReadOnly = false,
+}: FormNavigationProps) {
+  const isFirstStep = currentStep === 0;
+  const isLastStep = currentStep === totalSteps - 1;
+
+  return (
+    <div className="mt-8 pt-6 border-t border-border flex justify-between items-center no-print">
+      <div>
+        {!isReadOnly && (
+          <Button variant="ghost" onClick={onReset} className="text-destructive hover:text-destructive">
+            Reset
+          </Button>
+        )}
+      </div>
+      <div className="flex gap-2">
+        <Button variant="outline" onClick={onPrevious} disabled={isFirstStep}>
+          <ChevronLeft className="w-4 h-4 mr-2" />
+          Previous
+        </Button>
+        
+        {isLastStep ? (
+          <Button onClick={onPrint}>
+            <Printer className="w-4 h-4 mr-2" />
+            Print/Submit
+          </Button>
+        ) : (
+          <Button onClick={onNext}>
+            Next
+            <ChevronRight className="w-4 h-4 ml-2" />
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+==> ./components/form/APIScoreCard.tsx <==
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Award } from 'lucide-react';
+import type { APIScores } from '@/types/form';
+
+interface APIScoreCardProps {
+  scores: APIScores;
+}
+
+export function APIScoreCard({ scores }: APIScoreCardProps) {
+  const scoreItems = [
+    { label: 'Courses/Programs', value: scores.courses.toFixed(1) },
+    { label: 'Teaching (Odd Sem)', value: scores.teachingOdd.toFixed(1), max: 30 },
+    { label: 'Teaching (Even Sem)', value: scores.teachingEven.toFixed(1), max: 30 },
+    { label: 'Knowledge Resources', value: scores.knowledgeResources.toFixed(1), max: 35 },
+    { label: 'Guidance & Examination', value: (scores.projectGuidance + scores.examinationDuties).toFixed(1), max: 30 },
+    { label: 'Student Activities', value: scores.studentActivities.toFixed(1), max: 20 },
+    { label: 'Departmental Activities', value: scores.departmentalActivities.toFixed(1), max: 20 },
+    { label: 'Institute Activities', value: scores.instituteActivities.toFixed(1), max: 20 },
+    { label: 'Research Papers', value: scores.researchPapers.toFixed(1), max: 60 },
+    { label: 'Research Guidance', value: scores.researchGuidance.toFixed(1) },
+    { label: 'Memberships', value: scores.professionalMemberships.toFixed(1), max: 20 },
+  ];
+
+  return (
+    <Card className="sticky top-4">
+      <CardHeader className="flex flex-row items-center justify-between pb-2">
+        <CardTitle className="text-base font-medium">Total API Score</CardTitle>
+        <Award className="w-5 h-5 text-accent" />
+      </CardHeader>
+      <CardContent>
+        <div className="text-4xl font-bold text-primary mb-4">{scores.total.toFixed(1)}</div>
+        <div className="space-y-2">
+          {scoreItems.map((item) => (
+            <div key={item.label} className="flex justify-between items-center text-sm">
+              <span className="text-muted-foreground">{item.label}</span>
+              <div className="font-medium text-foreground">
+                {item.value}
+                {item.max && <span className="text-xs text-muted-foreground">/{item.max}</span>}
+              </div>
+            </div>
+          ))}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+==> ./components/form/FormHeader.tsx <==
+import { GraduationCap, FileText } from 'lucide-react';
+
+interface FormHeaderProps {
+  academicYearFrom: number;
+  academicYearTo: number;
+}
+
+export function FormHeader({ academicYearFrom, academicYearTo }: FormHeaderProps) {
+  return (
+    <header className="bg-primary text-primary-foreground py-6 px-4 md:px-8 no-print">
+      <div className="max-w-6xl mx-auto">
+        <div className="flex items-center gap-4">
+          <div className="w-14 h-14 rounded-xl bg-primary-foreground/10 flex items-center justify-center">
+            <GraduationCap className="w-8 h-8" />
+          </div>
+          <div>
+            <h1 className="text-2xl md:text-3xl font-serif font-bold">
+              Annual Self Assessment - Faculty
+            </h1>
+            <p className="text-primary-foreground/80 text-sm md:text-base mt-1">
+              Jaypee University of Information Technology, Waknaghat
+            </p>
+          </div>
+        </div>
+        <div className="mt-4 flex items-center gap-2 text-primary-foreground/90">
+          <FileText className="w-4 h-4" />
+          <span className="text-sm">
+            Academic Year: {academicYearFrom} - {academicYearTo}
+          </span>
+        </div>
+      </div>
+    </header>
+  );
+}
+
+==> ./lib/utils.ts <==
+import { clsx, type ClassValue } from "clsx";
+import { twMerge } from "tailwind-merge";
+
+export function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
+
+==> ./data/form-steps.ts <==
+export const FORM_STEPS = [
+    { id: 'personal', title: 'Personal Information', shortTitle: 'Personal', icon: '👤' },
+    { id: 'courses', title: 'Orientation/Refresher Courses', shortTitle: 'Courses', icon: '📚' },
+    { id: 'teaching-odd', title: 'Teaching (Odd Semester)', shortTitle: 'Teaching Odd', icon: '📖' },
+    { id: 'teaching-even', title: 'Teaching (Even Semester)', shortTitle: 'Teaching Even', icon: '📖' },
+    { id: 'student-activities', title: 'Student Activities', shortTitle: 'Students', icon: '🎯' },
+    { id: 'departmental', title: 'Departmental Activities', shortTitle: 'Dept.', icon: '🎯' },
+    { id: 'institute', title: 'Institute Activities', shortTitle: 'Institute', icon: '🎯' },
+    { id: 'research-papers', title: 'Research Papers', shortTitle: 'Papers', icon: '🔬' },
+    { id: 'research-guidance', title: 'Research Guidance', shortTitle: 'Guidance', icon: '🎓' },
+    { id: 'memberships', title: 'Professional Memberships', shortTitle: 'Memberships', icon: 'ℹ️' },
+    { id: 'summary', title: 'Summary & Review', shortTitle: 'Summary', icon: '📄' },
+];
+
+==> ./index.css <==
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Playfair+Display:wght@600;700&display=swap');
+
+@layer base {
+  :root {
+    --background: 210 20% 98%;
+    --foreground: 222 47% 11%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 47% 11%;
+
+    --primary: 217 71% 25%;
+    --primary-foreground: 210 40% 98%;
+
+    --secondary: 214 32% 91%;
+    --secondary-foreground: 222 47% 11%;
+
+    --muted: 214 32% 96%;
+    --muted-foreground: 215 16% 47%;
+
+    --accent: 38 92% 50%;
+    --accent-foreground: 222 47% 11%;
+
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 210 40% 98%;
+
+    --success: 142 71% 45%;
+    --success-foreground: 210 40% 98%;
+
+    --border: 214 32% 91%;
+    --input: 214 32% 91%;
+    --ring: 217 71% 25%;
+
+    --radius: 0.5rem;
+
+    /* Custom design tokens */
+    --gradient-primary: linear-gradient(135deg, hsl(217 71% 25%), hsl(217 71% 35%));
+    --gradient-accent: linear-gradient(135deg, hsl(38 92% 50%), hsl(38 92% 60%));
+    --gradient-card: linear-gradient(180deg, hsl(0 0% 100%), hsl(210 20% 99%));
+    --shadow-sm: 0 1px 2px 0 hsl(222 47% 11% / 0.05);
+    --shadow-md: 0 4px 6px -1px hsl(222 47% 11% / 0.1), 0 2px 4px -2px hsl(222 47% 11% / 0.1);
+    --shadow-lg: 0 10px 15px -3px hsl(222 47% 11% / 0.1), 0 4px 6px -4px hsl(222 47% 11% / 0.1);
+    --shadow-card: 0 1px 3px 0 hsl(222 47% 11% / 0.1), 0 1px 2px -1px hsl(222 47% 11% / 0.1);
+
+    --sidebar-background: 0 0% 98%;
+    --sidebar-foreground: 240 5.3% 26.1%;
+    --sidebar-primary: 240 5.9% 10%;
+    --sidebar-primary-foreground: 0 0% 98%;
+    --sidebar-accent: 240 4.8% 95.9%;
+    --sidebar-accent-foreground: 240 5.9% 10%;
+    --sidebar-border: 220 13% 91%;
+    --sidebar-ring: 217.2 91.2% 59.8%;
+  }
+
+  .dark {
+    --background: 222 47% 8%;
+    --foreground: 210 40% 98%;
+
+    --card: 222 47% 11%;
+    --card-foreground: 210 40% 98%;
+
+    --popover: 222 47% 11%;
+    --popover-foreground: 210 40% 98%;
+
+    --primary: 217 71% 53%;
+    --primary-foreground: 222 47% 11%;
+
+    --secondary: 217 33% 17%;
+    --secondary-foreground: 210 40% 98%;
+
+    --muted: 217 33% 17%;
+    --muted-foreground: 215 20% 65%;
+
+    --accent: 38 92% 50%;
+    --accent-foreground: 222 47% 11%;
+
+    --destructive: 0 63% 31%;
+    --destructive-foreground: 210 40% 98%;
+
+    --success: 142 71% 45%;
+    --success-foreground: 210 40% 98%;
+
+    --border: 217 33% 17%;
+    --input: 217 33% 17%;
+    --ring: 212 27% 84%;
+
+    --gradient-primary: linear-gradient(135deg, hsl(217 71% 45%), hsl(217 71% 55%));
+    --shadow-card: 0 1px 3px 0 hsl(0 0% 0% / 0.3);
+
+    --sidebar-background: 240 5.9% 10%;
+    --sidebar-foreground: 240 4.8% 95.9%;
+    --sidebar-primary: 224.3 76.3% 48%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 240 3.7% 15.9%;
+    --sidebar-accent-foreground: 240 4.8% 95.9%;
+    --sidebar-border: 240 3.7% 15.9%;
+    --sidebar-ring: 217.2 91.2% 59.8%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    font-family: 'Inter', sans-serif;
+  }
+
+  h1, h2, h3 {
+    font-family: 'Playfair Display', serif;
+  }
+}
+
+@layer components {
+  .form-section {
+    @apply bg-card rounded-lg p-6 shadow-sm border border-border;
+    box-shadow: var(--shadow-card);
+  }
+
+  .form-section-title {
+    @apply text-lg font-semibold text-foreground mb-4 pb-2 border-b border-border flex items-center gap-2;
+  }
+
+  .form-label {
+    @apply text-sm font-medium text-foreground mb-1.5 block;
+  }
+
+  .form-input {
+    @apply w-full px-3 py-2 rounded-md border border-input bg-background text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent transition-all;
+  }
+
+  .api-score-badge {
+    @apply inline-flex items-center justify-center px-3 py-1 rounded-full text-sm font-semibold bg-primary text-primary-foreground;
+  }
+
+  .api-score-highlight {
+    @apply bg-accent/10 text-accent font-bold px-2 py-0.5 rounded;
+  }
+
+  .step-indicator {
+    @apply flex items-center justify-center w-8 h-8 rounded-full text-sm font-semibold transition-all;
+  }
+
+  .step-indicator-active {
+    @apply bg-primary text-primary-foreground;
+  }
+
+  .step-indicator-completed {
+    @apply bg-success text-success-foreground;
+  }
+
+  .step-indicator-pending {
+    @apply bg-muted text-muted-foreground;
+  }
+
+  .table-header {
+    @apply bg-muted/50 text-foreground font-semibold text-sm;
+  }
+
+  .table-cell {
+    @apply px-3 py-2 text-sm border-b border-border;
+  }
+
+  .gradient-text {
+    @apply bg-clip-text text-transparent;
+    background-image: var(--gradient-primary);
+  }
+}
+
+@layer utilities {
+  .animate-fade-in {
+    animation: fadeIn 0.3s ease-out;
+  }
+
+  @keyframes fadeIn {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .animate-slide-in {
+    animation: slideIn 0.4s ease-out;
+  }
+
+  @keyframes slideIn {
+    from {
+      opacity: 0;
+      transform: translateX(-20px);
+    }
+    to {
+      opacity: 1;
+      transform: translateX(0);
+    }
+  }
+
+  .print-only {
+    @apply hidden print:block;
+  }
+
+  .no-print {
+    @apply print:hidden;
+  }
+}
+
+@media print {
+  body {
+    @apply bg-white text-black;
+  }
+  
+  .form-section {
+    @apply shadow-none border border-gray-300;
+    break-inside: avoid;
+  }
+}
+
+==> ./App.tsx <==
+import { Toaster } from "@/components/ui/toaster";
+import { Toaster as Sonner } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { BrowserRouter, Routes, Route } from "react-router-dom";
+import NotFound from "./pages/NotFound";
+import FormLayout from "./components/layout/FormLayout";
+
+const queryClient = new QueryClient();
+
+const App = () => (
+  <QueryClientProvider client={queryClient}>
+    <TooltipProvider>
+      <Toaster />
+      <Sonner />
+      <BrowserRouter>
+        <Routes>
+          <Route path="/" element={<FormLayout />} />
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </BrowserRouter>
+    </TooltipProvider>
+  </QueryClientProvider>
+);
+
+export default App;
+==> ./hooks/use-toast.ts <==
+import * as React from "react";
+
+import type { ToastActionElement, ToastProps } from "@/components/ui/toast";
+
+const TOAST_LIMIT = 1;
+const TOAST_REMOVE_DELAY = 1000000;
+
+type ToasterToast = ToastProps & {
+  id: string;
+  title?: React.ReactNode;
+  description?: React.ReactNode;
+  action?: ToastActionElement;
+};
+
+const actionTypes = {
+  ADD_TOAST: "ADD_TOAST",
+  UPDATE_TOAST: "UPDATE_TOAST",
+  DISMISS_TOAST: "DISMISS_TOAST",
+  REMOVE_TOAST: "REMOVE_TOAST",
+} as const;
+
+let count = 0;
+
+function genId() {
+  count = (count + 1) % Number.MAX_SAFE_INTEGER;
+  return count.toString();
+}
+
+type ActionType = typeof actionTypes;
+
+type Action =
+  | {
+      type: ActionType["ADD_TOAST"];
+      toast: ToasterToast;
+    }
+  | {
+      type: ActionType["UPDATE_TOAST"];
+      toast: Partial<ToasterToast>;
+    }
+  | {
+      type: ActionType["DISMISS_TOAST"];
+      toastId?: ToasterToast["id"];
+    }
+  | {
+      type: ActionType["REMOVE_TOAST"];
+      toastId?: ToasterToast["id"];
+    };
+
+interface State {
+  toasts: ToasterToast[];
+}
+
+const toastTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
+
+const addToRemoveQueue = (toastId: string) => {
+  if (toastTimeouts.has(toastId)) {
+    return;
+  }
+
+  const timeout = setTimeout(() => {
+    toastTimeouts.delete(toastId);
+    dispatch({
+      type: "REMOVE_TOAST",
+      toastId: toastId,
+    });
+  }, TOAST_REMOVE_DELAY);
+
+  toastTimeouts.set(toastId, timeout);
+};
+
+export const reducer = (state: State, action: Action): State => {
+  switch (action.type) {
+    case "ADD_TOAST":
+      return {
+        ...state,
+        toasts: [action.toast, ...state.toasts].slice(0, TOAST_LIMIT),
+      };
+
+    case "UPDATE_TOAST":
+      return {
+        ...state,
+        toasts: state.toasts.map((t) => (t.id === action.toast.id ? { ...t, ...action.toast } : t)),
+      };
+
+    case "DISMISS_TOAST": {
+      const { toastId } = action;
+
+      // ! Side effects ! - This could be extracted into a dismissToast() action,
+      // but I'll keep it here for simplicity
+      if (toastId) {
+        addToRemoveQueue(toastId);
+      } else {
+        state.toasts.forEach((toast) => {
+          addToRemoveQueue(toast.id);
+        });
+      }
+
+      return {
+        ...state,
+        toasts: state.toasts.map((t) =>
+          t.id === toastId || toastId === undefined
+            ? {
+                ...t,
+                open: false,
+              }
+            : t,
+        ),
+      };
+    }
+    case "REMOVE_TOAST":
+      if (action.toastId === undefined) {
+        return {
+          ...state,
+          toasts: [],
+        };
+      }
+      return {
+        ...state,
+        toasts: state.toasts.filter((t) => t.id !== action.toastId),
+      };
+  }
+};
+
+const listeners: Array<(state: State) => void> = [];
+
+let memoryState: State = { toasts: [] };
+
+function dispatch(action: Action) {
+  memoryState = reducer(memoryState, action);
+  listeners.forEach((listener) => {
+    listener(memoryState);
+  });
+}
+
+type Toast = Omit<ToasterToast, "id">;
+
+function toast({ ...props }: Toast) {
+  const id = genId();
+
+  const update = (props: ToasterToast) =>
+    dispatch({
+      type: "UPDATE_TOAST",
+      toast: { ...props, id },
+    });
+  const dismiss = () => dispatch({ type: "DISMISS_TOAST", toastId: id });
+
+  dispatch({
+    type: "ADD_TOAST",
+    toast: {
+      ...props,
+      id,
+      open: true,
+      onOpenChange: (open) => {
+        if (!open) dismiss();
+      },
+    },
+  });
+
+  return {
+    id: id,
+    dismiss,
+    update,
+  };
+}
+
+function useToast() {
+  const [state, setState] = React.useState<State>(memoryState);
+
+  React.useEffect(() => {
+    listeners.push(setState);
+    return () => {
+      const index = listeners.indexOf(setState);
+      if (index > -1) {
+        listeners.splice(index, 1);
+      }
+    };
+  }, [state]);
+
+  return {
+    ...state,
+    toast,
+    dismiss: (toastId?: string) => dispatch({ type: "DISMISS_TOAST", toastId }),
+  };
+}
+
+export { useToast, toast };
+
+==> ./hooks/useFormData.ts <==
+import { useState, useCallback, useEffect } from 'react';
+import type { FormData, APIScores } from '@/types/form';
+import {
+  calculateCourseAPIScore,
+  calculateTeachingAPIScore,
+  calculateStudentActivityScore,
+  calculateDepartmentalActivityScore,
+  calculateInstituteActivityScore,
+  calculateResearchPaperScore,
+  calculateBookScore,
+  calculateResearchProjectScore,
+  calculateResearchGuidanceScore,
+  calculateMembershipScore,
+} from '@/utils/apiCalculations';
+
+const STORAGE_KEY = 'faculty-self-assessment-form';
+
+const currentYear = new Date().getFullYear();
+const defaultFormData: FormData = {
+  academicYear: {
+    from: currentYear - 1,
+    to: currentYear,
+  },
+  personalInfo: {
+    name: '',
+    department: '',
+    qualifications: '',
+    presentDesignation: '',
+    universityJoiningDate: '',
+    firstDesignation: '',
+    payScaleAndPay: '',
+    areasOfSpecialization: '',
+    additionalQualification: '',
+    pursuingHigherStudies: '',
+  },
+  courses: [],
+  teachingOddSemester: [],
+  teachingEvenSemester: [],
+  knowledgeResources: [],
+  teachingMethodologies: '',
+  syllabusModification: '',
+  coverageBeyondSyllabus: '',
+  projectGuidance: {
+    numberOfProjects: 0,
+    numberOfStudents: 0,
+    selfAssessedScore: 0,
+  },
+  examinationDuties: {
+    questionPapersSetUG: { t1: 0, t2: 0, t3: 0 },
+    questionPapersSetPG: { t1: 0, t2: 0, t3: 0 },
+    answersEvaluatedUG: { t1: 0, t2: 0, t3: 0 },
+    answersEvaluatedPG: { t1: 0, t2: 0, t3: 0 },
+    studentsExaminedUG: 0,
+    studentsExaminedPG: 0,
+    invigilationAllotted: { t1: 0, t2: 0, t3: 0 },
+    invigilationPerformed: { t1: 0, t2: 0, t3: 0 },
+    selfAssessedScore: 0,
+  },
+  studentActivities: [],
+  departmentalActivities: [],
+  instituteActivities: [],
+  specialLectures: '',
+  articlesWritten: '',
+  researchPapers: [],
+  books: [],
+  researchProjects: [],
+  researchGuidance: [],
+  professionalMemberships: [],
+  otherInformation: '',
+  enclosures: '',
+};
+
+export function useFormData() {
+  const [formData, setFormData] = useState<FormData>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        try {
+          return JSON.parse(saved);
+        } catch {
+          return defaultFormData;
+        }
+      }
+    }
+    return defaultFormData;
+  });
+
+  const [currentStep, setCurrentStep] = useState(0);
+
+  // Save to localStorage whenever formData changes
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(formData));
+  }, [formData]);
+
+  const updateFormData = useCallback(<K extends keyof FormData>(
+    key: K,
+    value: FormData[K]
+  ) => {
+    setFormData(prev => ({ ...prev, [key]: value }));
+  }, []);
+
+  const calculateAPIScores = useCallback((): APIScores => {
+    // Courses (Item 11)
+    const coursesScore = formData.courses.reduce(
+      (sum, c) => sum + calculateCourseAPIScore(c),
+      0
+    );
+
+    // Teaching (Item 12.1)
+    const teachingOddTotal = formData.teachingOddSemester.reduce(
+      (sum, t) => sum + calculateTeachingAPIScore(t.scheduledHours, t.engagedHours),
+      0
+    );
+    const teachingEvenTotal = formData.teachingEvenSemester.reduce(
+      (sum, t) => sum + calculateTeachingAPIScore(t.scheduledHours, t.engagedHours),
+      0
+    );
+    const teachingOddScore = Math.min(teachingOddTotal, 30);
+    const teachingEvenScore = Math.min(teachingEvenTotal, 30);
+
+    // Knowledge Resources (Item 12.2) - max 35
+    const knowledgeResourcesScore = Math.min(
+      formData.knowledgeResources.reduce((sum, k) => sum + k.selfAssessedScore, 0),
+      35
+    );
+
+    // Project Guidance (Item 12.3) & Examination (12.4) - combined max 30
+    const projectGuidanceScore = formData.projectGuidance.selfAssessedScore;
+    const examinationScore = formData.examinationDuties.selfAssessedScore;
+    const combinedProjExam = Math.min(projectGuidanceScore + examinationScore, 30);
+
+    // Item 13 - Total max 60
+    const studentActivitiesScore = calculateStudentActivityScore(formData.studentActivities);
+    const departmentalScore = calculateDepartmentalActivityScore(formData.departmentalActivities);
+    const instituteScore = calculateInstituteActivityScore(formData.instituteActivities);
+    const item13Total = Math.min(
+      studentActivitiesScore + departmentalScore + instituteScore,
+      60
+    );
+
+    // Item 14 - Research Papers (max 60)
+    const researchPapersScore = Math.min(
+      formData.researchPapers.reduce((sum, p) => sum + calculateResearchPaperScore(p), 0),
+      60
+    );
+
+    // Item 15 - Books
+    const booksScore = formData.books.reduce(
+      (sum, b) => sum + calculateBookScore(b),
+      0
+    );
+
+    // Item 16 - Research Projects
+    const researchProjectsScore = formData.researchProjects.reduce(
+      (sum, p) => sum + calculateResearchProjectScore(p),
+      0
+    );
+
+    // Item 17 - Research Guidance
+    const researchGuidanceScore = formData.researchGuidance.reduce(
+      (sum, g) => sum + calculateResearchGuidanceScore(g),
+      0
+    );
+
+    // Item 18 - Professional Memberships (max 20)
+    const membershipScore = calculateMembershipScore(formData.professionalMemberships);
+
+    const total =
+      coursesScore +
+      teachingOddScore +
+      teachingEvenScore +
+      knowledgeResourcesScore +
+      combinedProjExam +
+      item13Total +
+      researchPapersScore +
+      booksScore +
+      researchProjectsScore +
+      researchGuidanceScore +
+      membershipScore;
+
+    return {
+      courses: coursesScore,
+      teachingOdd: teachingOddScore,
+      teachingEven: teachingEvenScore,
+      knowledgeResources: knowledgeResourcesScore,
+      projectGuidance: projectGuidanceScore,
+      examinationDuties: examinationScore,
+      studentActivities: studentActivitiesScore,
+      departmentalActivities: departmentalScore,
+      instituteActivities: instituteScore,
+      specialLectures: 0,
+      articlesWritten: 0,
+      researchPapers: researchPapersScore,
+      books: booksScore,
+      researchProjects: researchProjectsScore,
+      researchGuidance: researchGuidanceScore,
+      professionalMemberships: membershipScore,
+      otherInformation: 0,
+      total: Math.round(total),
+    };
+  }, [formData]);
+
+  const resetForm = useCallback(() => {
+    setFormData(defaultFormData);
+    setCurrentStep(0);
+    localStorage.removeItem(STORAGE_KEY);
+  }, []);
+
+  return {
+    formData,
+    updateFormData,
+    currentStep,
+    setCurrentStep,
+    calculateAPIScores,
+    resetForm,
+  };
+}
+
+==> ./hooks/use-mobile.tsx <==
+import * as React from "react";
+
+const MOBILE_BREAKPOINT = 768;
+
+export function useIsMobile() {
+  const [isMobile, setIsMobile] = React.useState<boolean | undefined>(undefined);
+
+  React.useEffect(() => {
+    const mql = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`);
+    const onChange = () => {
+      setIsMobile(window.innerWidth < MOBILE_BREAKPOINT);
+    };
+    mql.addEventListener("change", onChange);
+    setIsMobile(window.innerWidth < MOBILE_BREAKPOINT);
+    return () => mql.removeEventListener("change", onChange);
+  }, []);
+
+  return !!isMobile;
+}
+
+==> ./pages/Review.tsx <==
+import { SelfAssessmentForm } from "@/components/form/SelfAssessmentForm";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import { Input } from "@/components/ui/input";
+import { useParams } from "react-router-dom";
+import { useFormData } from "@/hooks/useFormData";
+
+const ReviewerForm = ({ role }: { role: string }) => {
+  return (
+    <Card className="mt-8">
+      <CardHeader>
+        <CardTitle>{role} Review</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div>
+          <Label>Verified Total API Score</Label>
+          <Input type="number" />
+        </div>
+        <div>
+          <Label>Remarks</Label>
+          <Textarea />
+        </div>
+        <Button>Submit Review</Button>
+      </CardContent>
+    </Card>
+  );
+};
+
+const ReviewPage = () => {
+  const { formId } = useParams();
+  const { formData } = useFormData(); // Using mock data for now
+
+  // In a real app, you would fetch the form data based on formId
+  // and determine the user's role to display the correct reviewer form.
+  const userRole = "HOD"; // This would come from auth context
+
+  return (
+    <div className="container mx-auto p-4">
+      <h1 className="text-2xl font-bold mb-4">Review Assessment Form</h1>
+      <p>Form ID: {formId}</p>
+      <SelfAssessmentForm readOnly />
+      <ReviewerForm role={userRole} />
+    </div>
+  );
+};
+
+export default ReviewPage;
+==> ./pages/Index.tsx <==
+import { useFormData } from '@/hooks/useFormData';
+import { PersonalInfoSection } from '@/components/form/sections/PersonalInfoSection';
+import { CoursesSection } from '@/components/form/sections/CoursesSection';
+import { TeachingSection } from '@/components/form/sections/TeachingSection';
+import { ContributionsSection } from '@/components/form/sections/ContributionsSection';
+import { ResearchPapersSection } from '@/components/form/sections/ResearchPapersSection';
+import { ResearchGuidanceSection } from '@/components/form/sections/ResearchGuidanceSection';
+import { MembershipsSection } from '@/components/form/sections/MembershipsSection';
+import { SummarySection } from '@/components/form/sections/SummarySection';
+import { FORM_STEPS } from '@/data/form-steps';
+
+const Index = () => {
+    const {
+        formData,
+        updateFormData,
+        currentStep,
+        calculateAPIScores,
+    } = useFormData();
+
+    const scores = calculateAPIScores();
+
+    const renderCurrentSection = () => {
+        switch (FORM_STEPS[currentStep].id) {
+            case 'personal':
+                return (
+                    <PersonalInfoSection
+                        data={formData.personalInfo}
+                        academicYear={formData.academicYear}
+                        onChange={(data) => updateFormData('personalInfo', data)}
+                        onAcademicYearChange={(year) => updateFormData('academicYear', year)}
+                    />
+                );
+            case 'courses':
+                return (
+                    <CoursesSection
+                        courses={formData.courses}
+                        onChange={(courses) => updateFormData('courses', courses)}
+                    />
+                );
+            case 'teaching-odd':
+                return (
+                    <TeachingSection
+                        title="Lectures/Tutorials/Practicals (Odd Semester: July - Dec)"
+                        semester="odd"
+                        classes={formData.teachingOddSemester}
+                        onChange={(classes) => updateFormData('teachingOddSemester', classes)}
+                    />
+                );
+            case 'teaching-even':
+                return (
+                    <TeachingSection
+                        title="Lectures/Tutorials/Practicals (Even Semester: Jan - June)"
+                        semester="even"
+                        classes={formData.teachingEvenSemester}
+                        onChange={(classes) => updateFormData('teachingEvenSemester', classes)}
+                    />
+                );
+            case 'student-activities':
+                return (
+                    <ContributionsSection
+                        type="student"
+                        activities={formData.studentActivities}
+                        onChange={(activities) => updateFormData('studentActivities', activities)}
+                    />
+                );
+            case 'departmental':
+                return (
+                    <ContributionsSection
+                        type="departmental"
+                        activities={formData.departmentalActivities}
+                        onChange={(activities) => updateFormData('departmentalActivities', activities)}
+                    />
+                );
+            case 'institute':
+                return (
+                    <ContributionsSection
+                        type="institute"
+                        activities={formData.instituteActivities}
+                        onChange={(activities) => updateFormData('instituteActivities', activities)}
+                    />
+                );
+            case 'research-papers':
+                return (
+                    <ResearchPapersSection
+                        papers={formData.researchPapers}
+                        onChange={(papers) => updateFormData('researchPapers', papers)}
+                    />
+                );
+            case 'research-guidance':
+                return (
+                    <ResearchGuidanceSection
+                        guidance={formData.researchGuidance}
+                        onChange={(guidance) => updateFormData('researchGuidance', guidance)}
+                    />
+                );
+            case 'memberships':
+                return (
+                    <MembershipsSection
+                        memberships={formData.professionalMemberships}
+                        onChange={(memberships) => updateFormData('professionalMemberships', memberships)}
+                    />
+                );
+            case 'summary':
+                return (
+                    <SummarySection
+                        formData={formData}
+                        scores={scores}
+                        onOtherInfoChange={(value) => updateFormData('otherInformation', value)}
+                        onEnclosuresChange={(value) => updateFormData('enclosures', value)}
+                        onPrint={() => window.print()}
+                    />
+                );
+            default:
+                return null;
+        }
+    };
+
+    return renderCurrentSection();
+};
+
+export default Index;
+
+==> ./pages/NotFound.tsx <==
+import { useLocation } from "react-router-dom";
+import { useEffect } from "react";
+
+const NotFound = () => {
+  const location = useLocation();
+
+  useEffect(() => {
+    console.error("404 Error: User attempted to access non-existent route:", location.pathname);
+  }, [location.pathname]);
+
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-muted">
+      <div className="text-center">
+        <h1 className="mb-4 text-4xl font-bold">404</h1>
+        <p className="mb-4 text-xl text-muted-foreground">Oops! Page not found</p>
+        <a href="/" className="text-primary underline hover:text-primary/90">
+          Return to Home
+        </a>
+      </div>
+    </div>
+  );
+};
+
+export default NotFound;
+
+==> ./vite-env.d.ts <==
+/// <reference types="vite/client" />
+
+==> ./App.css <==
+/* Faculty Self Assessment Form - Original Styling */
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  background-color: #f5f7fa;
+  color: #333;
+}
+
+.app-container {
+  position: relative;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Header Styles */
+.header {
+  position: sticky;
+  background: linear-gradient(135deg, #1e3a5f 0%, #2d5a87 100%);
+  color: white;
+  padding: 1.5rem 2rem;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+}
+
+.header-content {
+  max-width: 1400px;
+  margin: 0 auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.profile-header {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.avatar {
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.3);
+  object-fit: cover;
+}
+
+.profile-info h1 {
+  font-size: 1.5rem;
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+}
+
+.profile-info p {
+  font-size: 0.9rem;
+  opacity: 0.9;
+}
+
+.university-info {
+  text-align: right;
+}
+
+.university-info h2 {
+  font-size: 1.1rem;
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+}
+
+.university-info h3 {
+  font-size: 1rem;
+  font-weight: 500;
+  opacity: 0.9;
+}
+
+.university-info p {
+  font-size: 0.85rem;
+  opacity: 0.8;
+}
+
+/* Main Wrapper */
+.main-wrapper {
+  flex: 1;
+  max-width: 1400px;
+  margin: 0 auto;
+  width: 100%;
+  padding: 0 1rem;
+}
+
+.main-content {
+  display: flex;
+  gap: 2rem;
+  padding: 2rem 0;
+}
+
+/* Sidebar */
+.sidebar {
+  width: 280px;
+  flex-shrink: 0;
+}
+
+.sidebar-container {
+  background: white;
+  border-radius: 12px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  padding: 1rem;
+  position: sticky;
+  top: 1rem;
+}
+
+.sidebar ul {
+  list-style: none;
+}
+
+.sidebar li {
+  margin-bottom: 0.25rem;
+}
+
+.tab-button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.875rem 1rem;
+  border: none;
+  background: transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  text-align: left;
+  font-size: 0.95rem;
+  color: #555;
+}
+
+.tab-button:hover {
+  background-color: #f0f4f8;
+  color: #1e3a5f;
+}
+
+.tab-button.active {
+  background-color: #1e3a5f;
+  color: white;
+}
+
+.tab-icon {
+  font-size: 1.2rem;
+}
+
+/* Content Area */
+.content-area {
+  flex: 1;
+  min-width: 0;
+}
+
+.content-card {
+  background: white;
+  border-radius: 12px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  padding: 2rem;
+}
+
+.page-title {
+  font-size: 1.5rem;
+  font-weight: 600;
+  color: #1e3a5f;
+  margin-bottom: 1.5rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 2px solid #e8ecf0;
+}
+
+.subtitle {
+  font-size: 0.9rem;
+  color: #666;
+  margin-top: -1rem;
+  margin-bottom: 1.5rem;
+}
+
+.section-title {
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: #2d5a87;
+  margin: 1.5rem 0 1rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid #e8ecf0;
+}
+
+/* Info Message */
+.info-message {
+  background-color: #e8f4fd;
+  border: 1px solid #b8daff;
+  border-radius: 8px;
+  padding: 1rem;
+  margin-bottom: 1.5rem;
+  color: #004085;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+/* Profile Field */
+.profile-field {
+  margin-bottom: 1.25rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid #f0f4f8;
+}
+
+.profile-field:last-child {
+  border-bottom: none;
+  margin-bottom: 0;
+}
+
+.field-content {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.field-info {
+  flex: 1;
+}
+
+.field-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #555;
+  margin-bottom: 0.5rem;
+}
+
+.field-value {
+  font-size: 1rem;
+  color: #333;
+}
+
+.field-value.empty {
+  color: #999;
+  font-style: italic;
+}
+
+.field-input {
+  width: 100%;
+  padding: 0.75rem;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  font-size: 0.95rem;
+  transition: border-color 0.2s ease;
+}
+
+.field-input:focus {
+  outline: none;
+  border-color: #1e3a5f;
+  box-shadow: 0 0 0 3px rgba(30, 58, 95, 0.1);
+}
+
+textarea.field-input {
+  resize: vertical;
+  min-height: 80px;
+}
+
+.field-actions {
+  flex-shrink: 0;
+}
+
+.edit-button {
+  padding: 0.5rem 1rem;
+  border: 1px solid #1e3a5f;
+  background: transparent;
+  color: #1e3a5f;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 0.85rem;
+  transition: all 0.2s ease;
+}
+
+.edit-button:hover {
+  background: #1e3a5f;
+  color: white;
+}
+
+/* Select Dropdown */
+.field-select {
+  width: 100%;
+  padding: 0.75rem;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  font-size: 0.95rem;
+  background-color: white;
+  cursor: pointer;
+  transition: border-color 0.2s ease;
+}
+
+.field-select:focus {
+  outline: none;
+  border-color: #1e3a5f;
+  box-shadow: 0 0 0 3px rgba(30, 58, 95, 0.1);
+}
+
+/* Radio Group */
+.radio-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-top: 0.5rem;
+}
+
+.radio-option {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+}
+
+.radio-option input[type="radio"] {
+  width: 18px;
+  height: 18px;
+  accent-color: #1e3a5f;
+}
+
+.radio-option label {
+  font-size: 0.9rem;
+  color: #333;
+  cursor: pointer;
+}
+
+/* Course Entry & Project Entry */
+.course-entry,
+.project-entry,
+.publication-entry {
+  background: #f8fafc;
+  border: 1px solid #e8ecf0;
+  border-radius: 8px;
+  padding: 1.25rem;
+  margin-bottom: 1rem;
+}
+
+.course-entry h4,
+.project-entry h4,
+.publication-entry h4 {
+  font-size: 1rem;
+  font-weight: 600;
+  color: #2d5a87;
+  margin-bottom: 1rem;
+}
+
+.course-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 1rem;
+}
+
+.semester-section {
+  margin-bottom: 2rem;
+}
+
+/* Buttons */
+.add-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.875rem;
+  border: 2px dashed #1e3a5f;
+  background: transparent;
+  color: #1e3a5f;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 0.95rem;
+  font-weight: 500;
+  transition: all 0.2s ease;
+  margin-top: 1rem;
+}
+
+.add-button:hover {
+  background: rgba(30, 58, 95, 0.05);
+  border-style: solid;
+}
+
+.remove-button {
+  padding: 0.5rem 1rem;
+  border: 1px solid #dc3545;
+  background: transparent;
+  color: #dc3545;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 0.85rem;
+  transition: all 0.2s ease;
+  margin-top: 1rem;
+}
+
+.remove-button:hover {
+  background: #dc3545;
+  color: white;
+}
+
+/* Certification Box */
+.certification-box {
+  background: #fff3cd;
+  border: 1px solid #ffc107;
+  border-radius: 8px;
+  padding: 1.25rem;
+  margin-top: 1.5rem;
+}
+
+.certification-box p {
+  font-size: 0.9rem;
+  line-height: 1.6;
+  color: #856404;
+}
+
+/* Submit Container */
+.submit-container {
+  margin-top: 2rem;
+  padding-top: 1.5rem;
+  border-top: 2px solid #e8ecf0;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.submit-button {
+  padding: 1rem 2.5rem;
+  background: linear-gradient(135deg, #1e3a5f 0%, #2d5a87 100%);
+  color: white;
+  border: none;
+  border-radius: 8px;
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  box-shadow: 0 4px 12px rgba(30, 58, 95, 0.3);
+}
+
+.submit-button:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 16px rgba(30, 58, 95, 0.4);
+}
+
+/* Responsive */
+@media (max-width: 1024px) {
+  .main-content {
+    flex-direction: column;
+  }
+  
+  .sidebar {
+    width: 100%;
+  }
+  
+  .sidebar-container {
+    position: static;
+  }
+  
+  .sidebar ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  
+  .sidebar li {
+    margin-bottom: 0;
+  }
+  
+  .tab-button {
+    padding: 0.5rem 0.75rem;
+    font-size: 0.85rem;
+  }
+  
+  .tab-button span:not(.tab-icon) {
+    display: none;
+  }
+}
+
+@media (max-width: 768px) {
+  .header {
+    padding: 1rem;
+  }
+  
+  .header-content {
+    flex-direction: column;
+    text-align: center;
+  }
+  
+  .profile-header {
+    flex-direction: column;
+  }
+  
+  .university-info {
+    text-align: center;
+  }
+  
+  .content-card {
+    padding: 1rem;
+  }
+  
+  .course-fields {
+    grid-template-columns: 1fr;
+  }
+}
+==> ./main.tsx <==
+import { createRoot } from "react-dom/client";
+import App from "./App.tsx";
+import "./index.css";
+
+createRoot(document.getElementById("root")!).render(<App />);
+
+==> ./types/form.ts <==
+export interface PersonalInfo {
+  name: string;
+  department: string;
+  qualifications: string;
+  presentDesignation: string;
+  universityJoiningDate: string;
+  firstDesignation: string;
+  payScaleAndPay: string;
+  areasOfSpecialization: string;
+  additionalQualification: string;
+  pursuingHigherStudies: string;
+}
+
+export interface Course {
+  id: string;
+  title: string;
+  dates: string;
+  sponsoringAgency: string;
+  attendedOrOrganized: 'attended' | 'organized';
+  organizerRole?: 'chief' | 'member';
+  programDuration: 'less_than_week' | 'one_week' | 'two_plus_weeks';
+  programType: 'orientation' | 'refresher' | 'summer_winter_school' | 'fdp' | 'seminar_conference_workshop';
+  withPresentation?: boolean;
+  selfAssessedScore: number;
+  hodRemarks?: string;
+}
+
+export interface TeachingClass {
+  id: string;
+  courseCode: string;
+  courseTitle: string;
+  contactHoursPerWeek: number;
+  scheduledHours: number;
+  engagedHours: number;
+  selfAssessedScore: number;
+  hodRemarks?: string;
+}
+
+export interface KnowledgeResource {
+  id: string;
+  courseCode: string;
+  consulted: string;
+  prescribed: string;
+  additionalResources: string;
+  selfAssessedScore: number;
+  hodRemarks?: string;
+}
+
+export interface ProjectGuidance {
+  numberOfProjects: number;
+  numberOfStudents: number;
+  selfAssessedScore: number;
+  hodRemarks?: string;
+}
+
+export interface ExaminationDuty {
+  questionPapersSetUG: { t1: number; t2: number; t3: number };
+  questionPapersSetPG: { t1: number; t2: number; t3: number };
+  answersEvaluatedUG: { t1: number; t2: number; t3: number };
+  answersEvaluatedPG: { t1: number; t2: number; t3: number };
+  studentsExaminedUG: number;
+  studentsExaminedPG: number;
+  invigilationAllotted: { t1: number; t2: number; t3: number };
+  invigilationPerformed: { t1: number; t2: number; t3: number };
+  selfAssessedScore: number;
+  hodRemarks?: string;
+}
+
+export interface ContributionActivity {
+  id: string;
+  activity: string;
+  isLeadRole?: boolean;
+  capacity?: 'incharge_chairman' | 'member';
+  selfAssessedScore: number;
+}
+
+export type PublicationCode = 'IJ' | 'NJ' | 'OJ' | 'IC' | 'NC' | 'LC' | 'PN' | 'OA';
+
+export interface ResearchPaper {
+  id: string;
+  authors: string;
+  title: string;
+  publicationCode: PublicationCode;
+  isIndexed?: boolean;
+  impactFactor?: number;
+  authorPosition: 'first_principal' | 'corresponding' | 'other';
+  totalAuthors: number;
+  selfAssessedScore: number;
+  hodRemarks?: string;
+}
+
+export interface Book {
+  id: string;
+  title: string;
+  publisherType: 'international' | 'national' | 'local';
+  isChapter: boolean;
+  authorPosition: 'first_principal' | 'other';
+  totalAuthors: number;
+  selfAssessedScore: number;
+  hodRemarks?: string;
+}
+
+export interface ResearchProject {
+  id: string;
+  title: string;
+  sponsoringAgency: string;
+  duration: string;
+  sanctionDate: string;
+  status: 'ongoing' | 'completed';
+  amountSanctioned: number;
+  isConsultancy: boolean;
+  isHSSManagement: boolean;
+  investigatorRole: 'chief' | 'co';
+  totalInvestigators: number;
+  selfAssessedScore: number;
+  hodRemarks?: string;
+}
+
+export interface ResearchGuidance {
+  id: string;
+  enrollmentNo: string;
+  studentName: string;
+  thesisTitle: string;
+  jointSupervisors: string;
+  level: 'phd' | 'dd' | 'mtech' | 'mphil' | 'ms';
+  status: 'completed' | 'ongoing' | 'submitted';
+  ongoingDuration?: number; // in months
+  selfAssessedScore: number;
+  hodRemarks?: string;
+}
+
+export interface ProfessionalMembership {
+  id: string;
+  body: string;
+  membershipId: string;
+  role: 'member' | 'chairman';
+  selfAssessedScore: number;
+}
+
+export interface FormData {
+  academicYear: {
+    from: number;
+    to: number;
+  };
+  personalInfo: PersonalInfo;
+  courses: Course[];
+  teachingOddSemester: TeachingClass[];
+  teachingEvenSemester: TeachingClass[];
+  knowledgeResources: KnowledgeResource[];
+  teachingMethodologies: string;
+  syllabusModification: string;
+  coverageBeyondSyllabus: string;
+  projectGuidance: ProjectGuidance;
+  examinationDuties: ExaminationDuty;
+  studentActivities: ContributionActivity[];
+  departmentalActivities: ContributionActivity[];
+  instituteActivities: ContributionActivity[];
+  specialLectures: string;
+  articlesWritten: string;
+  researchPapers: ResearchPaper[];
+  books: Book[];
+  researchProjects: ResearchProject[];
+  researchGuidance: ResearchGuidance[];
+  professionalMemberships: ProfessionalMembership[];
+  otherInformation: string;
+  enclosures: string;
+}
+
+export interface APIScores {
+  courses: number;
+  teachingOdd: number;
+  teachingEven: number;
+  knowledgeResources: number;
+  projectGuidance: number;
+  examinationDuties: number;
+  studentActivities: number;
+  departmentalActivities: number;
+  instituteActivities: number;
+  specialLectures: number;
+  articlesWritten: number;
+  researchPapers: number;
+  books: number;
+  researchProjects: number;
+  researchGuidance: number;
+  professionalMemberships: number;
+  otherInformation: number;
+  total: number;
+}
+
+==> ./utils/pdfGenerator.ts <==
+import jsPDF from 'jspdf';
+import 'jspdf-autotable';
+import { FormData } from '@/types/form';
+
+declare module 'jspdf' {
+  interface jsPDF {
+    autoTable: (options: any) => jsPDF;
+  }
+}
+
+export const generateHardCopyPdf = (formData: FormData, fileName: string) => {
+  const doc = new jsPDF();
+  let y = 15;
+
+  // Header
+  doc.setFontSize(14);
+  doc.setFont('helvetica', 'bold');
+  doc.text('JAYPEE UNIVERSITY OF INFORMATION TECHNOLOGY, WAKNAGHAT', doc.internal.pageSize.getWidth() / 2, y, { align: 'center' });
+  y += 7;
+  doc.setFontSize(12);
+  doc.setFont('helvetica', 'normal');
+  doc.text('Annual Self Assessment - Faculty', doc.internal.pageSize.getWidth() / 2, y, { align: 'center' });
+  y += 7;
+  doc.text(`For Academic Year ${formData.academicYear.from} - ${formData.academicYear.to}`, doc.internal.pageSize.getWidth() / 2, y, { align: 'center' });
+  y += 10;
+
+  // Personal Information
+  doc.setFontSize(10);
+  const personalInfo = formData.personalInfo;
+  doc.text(`1. Name: ${personalInfo.name}`, 15, y);
+  doc.text(`2. Department: ${personalInfo.department}`, 100, y);
+  y += 7;
+  doc.text(`3. Qualifications: ${personalInfo.qualifications}`, 15, y);
+  doc.text(`4. Present Designation: ${personalInfo.presentDesignation}`, 100, y);
+  y += 7;
+  doc.text(`5. University Joining Date: ${personalInfo.universityJoiningDate}`, 15, y);
+  doc.text(`6. First Designation: ${personalInfo.firstDesignation}`, 100, y);
+  y += 7;
+  doc.text(`7. Present Pay Scale & Pay: ${personalInfo.payScaleAndPay}`, 15, y);
+  y += 7;
+  doc.text(`8. Areas of Specialization and Current Interest: ${personalInfo.areasOfSpecialization}`, 15, y);
+  y += 7;
+  doc.text(`9. Additional Qualification acquired during the year (Give full details): ${personalInfo.additionalQualification}`, 15, y);
+  y += 7;
+  doc.text(`10. Pursuing Higher Studies (Give full details): ${personalInfo.pursuingHigherStudies}`, 15, y);
+  y += 10;
+
+  // Item 11
+  doc.setFont('helvetica', 'bold');
+  doc.text('11. Orientation/Refresher Courses, Summer/Winter Schools, Faculty Development Programmes,  Seminars/Conferences/Workshops Attended/ Organized:', 15, y);
+  y += 5;
+  (doc as any).autoTable({
+    startY: y,
+    head: [['S. No.', 'Title', 'Dates/Duration', 'Sponsoring\nAgency and\nOrganisation & Place held', 'Attended/Organized', 'Self Assessed\nAPI Score', 'Remarks by the HoD']],
+    body: formData.courses.map((course, i) => [
+      i + 1,
+      course.title,
+      course.dates,
+      course.sponsoringAgency,
+      course.attendedOrOrganized,
+      course.selfAssessedScore,
+      '',
+    ]),
+    theme: 'grid',
+    styles: { fontSize: 8 },
+    headStyles: { fillColor: [220, 220, 220], textColor: 0, fontStyle: 'bold' },
+  });
+  y = (doc as any).lastAutoTable.finalY + 10;
+
+  // Item 12.1 (Odd)
+  doc.setFont('helvetica', 'bold');
+  doc.text('12.1 Lectures/Tutorials/Practicals/Projects/Seminars Conducted: (A) ODD SEMESTER', 15, y);
+  y += 5;
+  (doc as any).autoTable({
+    startY: y,
+    head: [['S. No.', 'Course Code', 'Course Title', 'Contact\nHours/\nWeek', 'Scheduled', 'Engaged', 'Self Assessed\nAPI Score', 'Remarks by the HoD']],
+    body: formData.teachingOddSemester.map((cls, i) => [
+      i + 1,
+      cls.courseCode,
+      cls.courseTitle,
+      cls.contactHoursPerWeek,
+      cls.scheduledHours,
+      cls.engagedHours,
+      cls.selfAssessedScore,
+      '',
+    ]),
+    theme: 'grid',
+    styles: { fontSize: 8 },
+    headStyles: { fillColor: [220, 220, 220], textColor: 0, fontStyle: 'bold' },
+  });
+  y = (doc as any).lastAutoTable.finalY + 10;
+
+  // Item 12.1 (Even)
+  doc.setFont('helvetica', 'bold');
+  doc.text('12.1 Lectures/Tutorials/Practicals/Projects/Seminars Conducted: (B) EVEN SEMESTER', 15, y);
+  y += 5;
+  (doc as any).autoTable({
+    startY: y,
+    head: [['S. No.', 'Course Code', 'Course Title', 'Contact\nHours/\nWeek', 'Scheduled', 'Engaged', 'Self Assessed\nAPI Score', 'Remarks by the HoD']],
+    body: formData.teachingEvenSemester.map((cls, i) => [
+      i + 1,
+      cls.courseCode,
+      cls.courseTitle,
+      cls.contactHoursPerWeek,
+      cls.scheduledHours,
+      cls.engagedHours,
+      cls.selfAssessedScore,
+      '',
+    ]),
+    theme: 'grid',
+    styles: { fontSize: 8 },
+    headStyles: { fillColor: [220, 220, 220], textColor: 0, fontStyle: 'bold' },
+  });
+  y = (doc as any).lastAutoTable.finalY + 10;
+
+  // Item 13
+  doc.setFont('helvetica', 'bold');
+  doc.text('13. (A) Contribution/ Participation in Students Extra & Co- Curricular activities:', 15, y);
+  y += 5;
+  (doc as any).autoTable({
+    startY: y,
+    head: [['S. No.', 'Activity', 'Self-Assessed API Score']],
+    body: formData.studentActivities.map((act, i) => [
+      i + 1,
+      act.activity,
+      act.selfAssessedScore
+    ]),
+    theme: 'grid',
+    styles: { fontSize: 8 },
+    headStyles: { fillColor: [220, 220, 220], textColor: 0, fontStyle: 'bold' },
+  });
+  y = (doc as any).lastAutoTable.finalY + 10;
+
+  // Item 14
+  doc.setFont('helvetica', 'bold');
+  doc.text('14. Research Papers Published/ Presented:', 15, y);
+  y += 5;
+  (doc as any).autoTable({
+    startY: y,
+    head: [['S. No.', 'Names of All\nAuthors in Order as\nin Publication', 'Title and Complete Reference in IEEE\nStyle', 'Type of\nPublication/\nConference\netc.*', 'Self\nAssessed\nAPI Score']],
+    body: formData.researchPapers.map((paper, i) => [
+      i + 1,
+      paper.authors,
+      paper.title,
+      paper.publicationCode,
+      paper.selfAssessedScore,
+    ]),
+    theme: 'grid',
+    styles: { fontSize: 8 },
+    headStyles: { fillColor: [220, 220, 220], textColor: 0, fontStyle: 'bold' },
+  });
+  y = (doc as any).lastAutoTable.finalY + 10;
+  
+  // Item 17
+  doc.setFont('helvetica', 'bold');
+  doc.text('17. Research Guidance:', 15, y);
+  y += 5;
+  (doc as any).autoTable({
+    startY: y,
+    head: [['S. No.', 'Enrol. No. & Name of the Student', 'Title of Thesis/Dissertation/Project', 'Names of Joint Supervisors', 'Level (PhD/DD/ M Tech/ M Phil /MS)', 'Status (Completed/ Ongoing)']],
+    body: formData.researchGuidance.map((guidance, i) => [
+      i + 1,
+      `${guidance.enrollmentNo} ${guidance.studentName}`,
+      guidance.thesisTitle,
+      guidance.jointSupervisors,
+      guidance.level,
+      guidance.status,
+    ]),
+    theme: 'grid',
+    styles: { fontSize: 8 },
+    headStyles: { fillColor: [220, 220, 220], textColor: 0, fontStyle: 'bold' },
+  });
+  y = (doc as any).lastAutoTable.finalY + 10;
+
+  // Item 18
+  doc.setFont('helvetica', 'bold');
+  doc.text('18. Membership of Professional Bodies/ National/ International Committees:', 15, y);
+  y += 5;
+  (doc as any).autoTable({
+    startY: y,
+    head: [['S. No.', 'Body', 'Membership ID/Number', 'Role', 'Self-Assessed API Score']],
+    body: formData.professionalMemberships.map((mem, i) => [
+      i + 1,
+      mem.body,
+      mem.membershipId,
+      mem.role,
+      mem.selfAssessedScore,
+    ]),
+    theme: 'grid',
+    styles: { fontSize: 8 },
+    headStyles: { fillColor: [220, 220, 220], textColor: 0, fontStyle: 'bold' },
+  });
+  y = (doc as any).lastAutoTable.finalY + 10;
+
+  // Save the PDF
+  doc.save(fileName);
+};
+
+==> ./utils/apiCalculations.ts <==
+import type {
+  Course,
+  TeachingClass,
+  ContributionActivity,
+  ResearchPaper,
+  Book,
+  ResearchProject,
+  ResearchGuidance,
+  ProfessionalMembership,
+  PublicationCode,
+} from '@/types/form';
+
+// Item 11: Orientation/Refresher Courses calculations
+export function calculateCourseAPIScore(course: Course): number {
+  let score = 0;
+
+  if (course.attendedOrOrganized === 'attended') {
+    if (course.programType === 'seminar_conference_workshop' && !course.withPresentation) {
+      // Seminars/Conferences/Workshops attended without presentation: 2 API points each, max 5
+      return 2;
+    }
+    // Orientation/Refresher/FDP attended
+    switch (course.programDuration) {
+      case 'less_than_week': score = 1; break;
+      case 'one_week': score = 3; break;
+      case 'two_plus_weeks': score = 5; break;
+    }
+  } else {
+    // Organized
+    if (course.programType === 'seminar_conference_workshop') {
+      switch (course.programDuration) {
+        case 'less_than_week': score = 5; break; // one day
+        case 'one_week': score = 10; break; // two/three days
+        case 'two_plus_weeks': score = 20; break; // more than three days
+      }
+    } else {
+      switch (course.programDuration) {
+        case 'less_than_week': score = 5; break;
+        case 'one_week': score = 10; break;
+        case 'two_plus_weeks': score = 20; break;
+      }
+    }
+    // Add 5 for Chief/Principal Organizer
+    if (course.organizerRole === 'chief') {
+      score += 5;
+    }
+  }
+
+  return score;
+}
+
+// Item 12.1: Teaching API Score calculation
+export function calculateTeachingAPIScore(
+  scheduledHours: number,
+  engagedHours: number,
+  excessClasses: boolean = false
+): number {
+  if (scheduledHours === 0) return 0;
+  
+  const percentage = (engagedHours / scheduledHours) * 100;
+  let score = 0;
+
+  if (percentage >= 95) {
+    score = 25;
+  } else if (percentage >= 80) {
+    // Linear interpolation between 15 and 25 for 80-95%
+    score = 15 + ((percentage - 80) / 15) * 10;
+  } else {
+    score = 0;
+  }
+
+  // Add 5 if excess classes engaged
+  if (excessClasses) {
+    score += 5;
+  }
+
+  return Math.round(score);
+}
+
+// Item 13(A): Student Extra & Co-Curricular activities
+export function calculateStudentActivityScore(activities: ContributionActivity[]): number {
+  let total = 0;
+  for (const activity of activities) {
+    total += activity.isLeadRole ? 10 : 5;
+  }
+  return Math.min(total, 20); // Max 20
+}
+
+// Item 13(B): Departmental Activities
+export function calculateDepartmentalActivityScore(activities: ContributionActivity[]): number {
+  let total = 0;
+  for (const activity of activities) {
+    total += activity.capacity === 'incharge_chairman' ? 5 : 3;
+  }
+  return Math.min(total, 20); // Max 20
+}
+
+// Item 13(C): Institute Activities
+export function calculateInstituteActivityScore(activities: ContributionActivity[]): number {
+  let total = 0;
+  for (const activity of activities) {
+    // Director, Dean, HOD level positions = 10
+    // Committee membership = 5
+    total += activity.isLeadRole ? 10 : 5;
+  }
+  return Math.min(total, 20); // Max 20
+}
+
+// Item 14: Research Papers Publication API Points
+const PUBLICATION_BASE_SCORES: Record<PublicationCode, number> = {
+  'IJ': 15,
+  'NJ': 10,
+  'OJ': 7, // 7 if ISBN/ISSN, otherwise lower
+  'IC': 10,
+  'NC': 8,
+  'LC': 6,
+  'PN': 4,
+  'OA': 2,
+};
+
+export function calculateResearchPaperScore(paper: ResearchPaper): number {
+  let baseScore = PUBLICATION_BASE_SCORES[paper.publicationCode];
+
+  // Augment for indexed journals and impact factor
+  if (paper.isIndexed) {
+    baseScore += 5;
+  }
+  if (paper.impactFactor) {
+    if (paper.impactFactor > 5) {
+      baseScore += 25;
+    } else if (paper.impactFactor >= 2) {
+      baseScore += 15;
+    } else if (paper.impactFactor >= 1) {
+      baseScore += 10;
+    }
+  }
+
+  // Joint publication distribution
+  if (paper.totalAuthors === 1) {
+    return baseScore;
+  }
+
+  const sixtyPercent = baseScore * 0.6;
+  const fortyPercent = baseScore * 0.4;
+  
+  // First/Principal and Corresponding share 60%
+  const authorIn60Category = paper.authorPosition === 'first_principal' || paper.authorPosition === 'corresponding';
+  // Count authors in 60% category (assume 1-2)
+  const authorsIn60 = 2; // First/Principal + Corresponding/Supervisor
+  const authorsIn40 = Math.max(1, paper.totalAuthors - authorsIn60);
+
+  const scoreFor60Author = sixtyPercent / authorsIn60;
+  const scoreFor40Author = fortyPercent / authorsIn40;
+
+  // If 60% category authors get less than 40% category authors, distribute equally
+  if (scoreFor60Author < scoreFor40Author) {
+    return baseScore / paper.totalAuthors;
+  }
+
+  return authorIn60Category ? scoreFor60Author : scoreFor40Author;
+}
+
+// Item 15: Books/Chapters
+export function calculateBookScore(book: Book): number {
+  let baseScore = 0;
+
+  switch (book.publisherType) {
+    case 'international': baseScore = 50; break;
+    case 'national': baseScore = 25; break;
+    case 'local': baseScore = 15; break;
+  }
+
+  if (book.isChapter) {
+    baseScore = baseScore * 0.2; // 20% of category
+  }
+
+  // Joint authorship
+  if (book.totalAuthors === 1) {
+    return baseScore;
+  } else if (book.totalAuthors === 2) {
+    return book.authorPosition === 'first_principal' ? baseScore * 0.6 : baseScore * 0.4;
+  } else {
+    const firstAuthorShare = baseScore * 0.4;
+    const otherShare = (baseScore * 0.6) / (book.totalAuthors - 1);
+    return book.authorPosition === 'first_principal' ? firstAuthorShare : otherShare;
+  }
+}
+
+// Item 16: Research Projects
+export function calculateResearchProjectScore(project: ResearchProject): number {
+  const amount = project.isConsultancy ? project.amountSanctioned * 2 : project.amountSanctioned;
+  const isHSS = project.isHSSManagement;
+  let score = 0;
+
+  if (isHSS) {
+    if (amount >= 300000) score = 20;
+    else if (amount >= 100000) score = 15;
+    else if (amount >= 25000) score = 10;
+  } else {
+    if (amount >= 1000000) score = 20;
+    else if (amount >= 400000) score = 15;
+    else if (amount >= 50000) score = 10;
+  }
+
+  if (project.isConsultancy) {
+    score = score * 0.5;
+  }
+
+  // Joint projects distribution
+  if (project.totalInvestigators === 1) {
+    return score;
+  } else if (project.totalInvestigators === 2) {
+    return project.investigatorRole === 'chief' ? score * 0.6 : score * 0.4;
+  } else {
+    const chiefShare = score * 0.4;
+    const otherShare = (score * 0.6) / (project.totalInvestigators - 1);
+    return project.investigatorRole === 'chief' ? chiefShare : otherShare;
+  }
+}
+
+// Item 17: Research Guidance
+export function calculateResearchGuidanceScore(guidance: ResearchGuidance): number {
+  let score = 0;
+
+  switch (guidance.level) {
+    case 'phd':
+      if (guidance.status === 'completed') score = 10;
+      else if (guidance.status === 'submitted') score = 7;
+      else if (guidance.ongoingDuration && guidance.ongoingDuration > 6) score = 3;
+      break;
+    case 'mtech':
+    case 'mphil':
+    case 'dd':
+    case 'ms':
+      if (guidance.status === 'completed') score = 5;
+      break;
+  }
+
+  // Joint supervision - same as books
+  const jointSupervisors = guidance.jointSupervisors.split(',').filter(s => s.trim()).length;
+  const totalSupervisors = jointSupervisors + 1;
+
+  if (totalSupervisors === 1) {
+    return score;
+  } else if (totalSupervisors === 2) {
+    return score * 0.6; // Primary supervisor
+  } else {
+    return (score * 0.4) + ((score * 0.6) / totalSupervisors);
+  }
+}
+
+// Item 18: Professional Memberships
+export function calculateMembershipScore(memberships: ProfessionalMembership[]): number {
+  let total = 0;
+  for (const m of memberships) {
+    total += m.role === 'chairman' ? 10 : 7;
+  }
+  return Math.min(total, 20); // Max 20
+}
