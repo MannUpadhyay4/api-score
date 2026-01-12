@@ -1,0 +1,99 @@
+# API Endpoints
+
+## Users
+- GET /users : Get all users
+- GET /users/{id} : Get user by ID
+- POST /users : Create a new user
+- PUT /users/{id} : Update an existing user
+- DELETE /users/{id} : Delete a user
+
+## Faculty Profiles
+- GET /faculty-profiles : Get all faculty profiles
+- GET /faculty-profiles/{id} : Get faculty profile by ID
+- POST /faculty-profiles : Create a new faculty profile
+- PUT /faculty-profiles/{id} : Update an existing faculty profile
+- DELETE /faculty-profiles/{id} : Delete a faculty profile
+
+## Assessment Forms
+- GET /assessment-forms : Get all assessment forms
+- GET /assessment-forms/{id} : Get assessment form by ID
+- POST /assessment-forms : Create a new assessment form
+- PUT /assessment-forms/{id} : Update an existing assessment form
+- DELETE /assessment-forms/{id} : Delete an assessment form
+
+## Courses Taught
+- GET /courses-taught : Get all courses taught
+- GET /courses-taught/{id} : Get course taught by ID
+- POST /courses-taught : Create a new course taught
+- PUT /courses-taught/{id} : Update an existing course taught
+- DELETE /courses-taught/{id} : Delete a course taught
+
+## Training Programs
+- GET /training-programs : Get all training programs
+- GET /training-programs/{id} : Get training program by ID
+- POST /training-programs : Create a new training program
+- PUT /training-programs/{id} : Update an existing training program
+- DELETE /training-programs/{id} : Delete a training program
+
+## Research Papers
+- GET /research-papers : Get all research papers
+- GET /research-papers/{id} : Get research paper by ID
+- POST /research-papers : Create a new research paper
+- PUT /research-papers/{id} : Update an existing research paper
+- DELETE /research-papers/{id} : Delete a research paper
+
+## Book Chapters
+- GET /book-chapters : Get all book chapters
+- GET /book-chapters/{id} : Get book chapter by ID
+- POST /book-chapters : Create a new book chapter
+- PUT /book-chapters/{id} : Update an existing book chapter
+- DELETE /book-chapters/{id} : Delete a book chapter
+
+## Research Projects
+- GET /research-projects : Get all research projects
+- GET /research-projects/{id} : Get research project by ID
+- POST /research-projects : Create a new research project
+- PUT /research-projects/{id} : Update an existing research project
+- DELETE /research-projects/{id} : Delete a research project
+
+## Research Guidances
+- GET /research-guidances : Get all research guidances
+- GET /research-guidances/{id} : Get research guidance by ID
+- POST /research-guidances : Create a new research guidance
+- PUT /research-guidances/{id} : Update an existing research guidance
+- DELETE /research-guidances/{id} : Delete a research guidance
+
+## Activities
+- GET /activities : Get all activities
+- GET /activities/{id} : Get activity by ID
+- POST /activities : Create a new activity
+- PUT /activities/{id} : Update an existing activity
+- DELETE /activities/{id} : Delete an activity
+
+## Professional Memberships
+- GET /professional-memberships : Get all professional memberships
+- GET /professional-memberships/{id} : Get professional membership by ID
+- POST /professional-memberships : Create a new professional membership
+- PUT /professional-memberships/{id} : Update an existing professional membership
+- DELETE /professional-memberships/{id} : Delete a professional membership
+
+## Form Reviews
+- GET /form-reviews : Get all form reviews
+- GET /form-reviews/{id} : Get form review by ID
+- POST /form-reviews : Create a new form review
+- PUT /form-reviews/{id} : Update an existing form review
+- DELETE /form-reviews/{id} : Delete a form review
+
+## Documents
+- GET /documents : Get all documents
+- GET /documents/{id} : Get document by ID
+- POST /documents : Create a new document
+- PUT /documents/{id} : Update an existing document
+- DELETE /documents/{id} : Delete a document
+
+## API Score Summaries
+- GET /api-score-summaries : Get all API score summaries
+- GET /api-score-summaries/{id} : Get API score summary by ID
+- POST /api-score-summaries : Create a new API score summary
+- PUT /api-score-summaries/{id} : Update an existing API score summary
+- DELETE /api-score-summaries/{id} : Delete an API score summary

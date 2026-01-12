@@ -1,0 +1,50 @@
+services:
+  db:
+    image: postgres:13
+    container_name: postgres_db
+    environment:
+      POSTGRES_DB: api_score_db
+      POSTGRES_USER: your_username
+      POSTGRES_PASSWORD: your_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  backend:
+    build: ./services/api_score
+    container_name: backend
+    environment:
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://db:5432/api_score_db
+      - SPRING_DATASOURCE_USERNAME=your_username
+      - SPRING_DATASOURCE_PASSWORD=your_password
+    ports:
+      - "8080:8080"
+    depends_on:
+      - db
+    develop:
+      watch:
+        - action: rebuild
+          path: ./services/api_score
+
+  frontend:
+    build: ./front-end
+    container_name: frontend
+    ports:
+      - "80:80"
+    develop:
+      watch:
+        - action: rebuild
+          path: ./front-end
+
+  api-gateway:
+    build: ./api-gateway
+    container_name: api-gateway
+    ports:
+      - "8000:80"
+    depends_on:
+      - frontend
+      - backend
+
+volumes:
+  postgres_data:

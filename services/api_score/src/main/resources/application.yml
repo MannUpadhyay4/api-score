@@ -1,0 +1,72 @@
+server:
+  port: 8080
+  error:
+    include-message: always
+    include-binding-errors: always
+  servlet:
+    session:
+      cookie:
+        http-only: true
+        secure: true
+        same-site: strict
+
+spring:
+  datasource:
+    password: password
+    url: jdbc:postgresql://localhost:5432/api_score
+    username: postgres
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: update
+    properties:
+      hibernate:
+        format_sql: true
+    show-sql: false
+
+  mail:
+    host: localhost
+    port: 1025
+    username: musir1213@gmail.com
+    password: pimx whiz kosy vwoy
+
+    properties:
+      mail:
+        smtp:
+          ssl:
+            trust: "*"
+          auth: true
+          starttls:
+            enable: true
+          connectiontimeout: 5000
+          timeout: 3000
+          writetimeout: 5000
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 10MB
+
+jwt:
+  secret: your-super-secret-key-that-should-be-at-least-256-bits-long-for-HS256-algorithm
+  expiration: 86400000
+
+cors:
+  allowed-origins: http://localhost:3000,http://localhost:4200
+
+logging:
+  level:
+    com.example.api_score: INFO
+    org.springframework.security: DEBUG
+    org.hibernate.SQL: DEBUG
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when-authorized
+
+file:
+  upload-dir: ./uploads

@@ -1,0 +1,4147 @@
+package com.example.api_score.security;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+
+@Configuration
+public class PasswordEncoder {
+
+    @Bean
+    public BCryptPasswordEncoder bCryptPasswordEncoder() {
+        return new BCryptPasswordEncoder();
+    }
+}
+package com.example.api_score.security.config;
+
+import com.example.api_score.service.UserService;
+import lombok.AllArgsConstructor;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.web.SecurityFilterChain;
+
+@Configuration
+@AllArgsConstructor
+@EnableWebSecurity
+public class WebSecurityConfig {
+
+    private final UserService userService;
+    private final BCryptPasswordEncoder bCryptPasswordEncoder;
+
+    @Bean
+    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+        http
+                .csrf().disable()
+                .authorizeHttpRequests(auth -> auth
+                        .requestMatchers("/api/v*/registration/**").permitAll()
+                        .anyRequest().authenticated()
+                )
+                .formLogin();
+        return http.build();
+    }
+
+    @Bean
+    public DaoAuthenticationProvider daoAuthenticationProvider() {
+        DaoAuthenticationProvider provider =
+                new DaoAuthenticationProvider();
+        provider.setPasswordEncoder(bCryptPasswordEncoder);
+        provider.setUserDetailsService(userService);
+        return provider;
+    }
+}
+package com.example.api_score;
+
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.servlet.config.annotation.CorsRegistry;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+
+@Configuration
+public class WebConfig implements WebMvcConfigurer {
+
+    @Override
+    public void addCorsMappings(CorsRegistry registry) {
+        registry.addMapping("/**")
+                .allowedOrigins("*")
+                .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
+                .allowedHeaders("*");
+    }
+}
+package com.example.api_score.service;
+
+import com.example.api_score.exception.ResourceNotFoundException;
+import com.example.api_score.model.Document;
+import com.example.api_score.repository.DocumentRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+
+@Service
+public class DocumentService {
+
+    private final DocumentRepository documentRepository;
+
+    @Autowired
+    public DocumentService(DocumentRepository documentRepository) {
+        this.documentRepository = documentRepository;
+    }
+
+    public List<Document> getAllDocuments() {
+        return documentRepository.findAll();
+    }
+
+    public Document getDocumentById(Long id) {
+        return documentRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Document not found with id: " + id));
+    }
+
+    public Document createDocument(Document document) {
+        return documentRepository.save(document);
+    }
+
+    public Document updateDocument(Long id, Document documentDetails) {
+        Document document = documentRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Document not found with id: " + id));
+
+        document.setAssessmentForm(documentDetails.getAssessmentForm());
+        document.setDocumentType(documentDetails.getDocumentType());
+        document.setFileName(documentDetails.getFileName());
+        document.setFilePath(documentDetails.getFilePath());
+        document.setUploadedAt(documentDetails.getUploadedAt());
+        return documentRepository.save(document);
+    }
+
+    public void deleteDocument(Long id) {
+        if (!documentRepository.existsById(id)) {
+            throw new ResourceNotFoundException("Document not found with id: " + id);
+        }
+        documentRepository.deleteById(id);
+    }
+}
+package com.example.api_score.service;
+
+import com.example.api_score.appUser.AppUser;
+import com.example.api_score.exception.ResourceNotFoundException;
+import com.example.api_score.repository.UserRepository;
+import com.example.api_score.registration.token.ConfirmationToken;
+import com.example.api_score.registration.token.ConfirmationTokenService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.UUID;
+
+@Service
+public class UserService implements UserDetailsService {
+
+    private final static String USER_NOT_FOUND_MSG =
+            "user with email %s not found";
+
+    private final UserRepository userRepository;
+    private final BCryptPasswordEncoder bCryptPasswordEncoder;
+    private final ConfirmationTokenService confirmationTokenService;
+
+    @Autowired
+    public UserService(UserRepository userRepository,
+                       BCryptPasswordEncoder bCryptPasswordEncoder,
+                       ConfirmationTokenService confirmationTokenService) {
+        this.userRepository = userRepository;
+        this.bCryptPasswordEncoder = bCryptPasswordEncoder;
+        this.confirmationTokenService = confirmationTokenService;
+    }
+
+    @Override
+    public UserDetails loadUserByUsername(String email)
+            throws UsernameNotFoundException {
+        return userRepository.findByEmail(email)
+                .orElseThrow(() ->
+                        new UsernameNotFoundException(
+                                String.format(USER_NOT_FOUND_MSG, email)));
+    }
+
+    public String signUpUser(AppUser appUser) {
+        boolean userExists = userRepository
+                .findByEmail(appUser.getUsername())
+                .isPresent();
+
+        if (userExists) {
+            // TODO: check of attributes are the same and if email not confirmed send confirmation email.
+            throw new IllegalStateException("email already taken");
+        }
+
+        String encodedPassword = bCryptPasswordEncoder
+                .encode(appUser.getPassword());
+
+        appUser.setPassword(encodedPassword);
+
+        userRepository.save(appUser);
+
+        String token = UUID.randomUUID().toString();
+
+        ConfirmationToken confirmationToken = new ConfirmationToken(
+                token,
+                LocalDateTime.now(),
+                LocalDateTime.now().plusMinutes(15),
+                appUser
+        );
+
+        confirmationTokenService.saveConfirmationToken(
+                confirmationToken);
+
+        // TODO: SEND EMAIL
+        return token;
+    }
+
+    public int enableAppUser(String email) {
+        return userRepository.enableAppUser(email);
+    }
+
+    public List<AppUser> getAllUsers() {
+        return userRepository.findAll();
+    }
+
+    public AppUser getUserById(Long id) {
+        return userRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + id));
+    }
+
+    public AppUser createUser(AppUser appUser) {
+        return userRepository.save(appUser);
+    }
+
+    public AppUser updateUser(Long id, AppUser userDetails) {
+        AppUser appUser = userRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + id));
+
+        appUser.setFirstName(userDetails.getFirstName());
+        appUser.setLastName(userDetails.getLastName());
+        appUser.setEmail(userDetails.getUsername());
+        appUser.setPassword(userDetails.getPassword());
+        appUser.setAppUserRole(userDetails.getAppUserRole());
+        
+        return userRepository.save(appUser);
+    }
+
+    public void deleteUser(Long id) {
+        if (!userRepository.existsById(id)) {
+            throw new ResourceNotFoundException("User not found with id: " + id);
+        }
+        userRepository.deleteById(id);
+    }
+}
+package com.example.api_score.service;
+
+import com.example.api_score.exception.ResourceNotFoundException;
+import com.example.api_score.model.FormReview;
+import com.example.api_score.repository.FormReviewRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+
+@Service
+public class FormReviewService {
+
+    private final FormReviewRepository formReviewRepository;
+
+    @Autowired
+    public FormReviewService(FormReviewRepository formReviewRepository) {
+        this.formReviewRepository = formReviewRepository;
+    }
+
+    public List<FormReview> getAllFormReviews() {
+        return formReviewRepository.findAll();
+    }
+
+    public FormReview getFormReviewById(Long id) {
+        return formReviewRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("FormReview not found with id: " + id));
+    }
+
+    public FormReview createFormReview(FormReview formReview) {
+        return formReviewRepository.save(formReview);
+    }
+
+    public FormReview updateFormReview(Long id, FormReview reviewDetails) {
+        FormReview review = formReviewRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("FormReview not found with id: " + id));
+
+        review.setAssessmentForm(reviewDetails.getAssessmentForm());
+        review.setReviewer(reviewDetails.getReviewer());
+        review.setReviewerRole(reviewDetails.getReviewerRole());
+        review.setOverallRemarks(reviewDetails.getOverallRemarks());
+        review.setVerifiedApiScore(reviewDetails.getVerifiedApiScore());
+        review.setReviewedAt(reviewDetails.getReviewedAt());
+        return formReviewRepository.save(review);
+    }
+
+    public void deleteFormReview(Long id) {
+        if (!formReviewRepository.existsById(id)) {
+            throw new ResourceNotFoundException("FormReview not found with id: " + id);
+        }
+        formReviewRepository.deleteById(id);
+    }
+}
+package com.example.api_score.service;
+
+import com.example.api_score.exception.ResourceNotFoundException;
+import com.example.api_score.model.TrainingProgram;
+import com.example.api_score.repository.TrainingProgramRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+
+@Service
+public class TrainingProgramService {
+
+    private final TrainingProgramRepository trainingProgramRepository;
+
+    @Autowired
+    public TrainingProgramService(TrainingProgramRepository trainingProgramRepository) {
+        this.trainingProgramRepository = trainingProgramRepository;
+    }
+
+    public List<TrainingProgram> getAllTrainingPrograms() {
+        return trainingProgramRepository.findAll();
+    }
+
+    public TrainingProgram getTrainingProgramById(Long id) {
+        return trainingProgramRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("TrainingProgram not found with id: " + id));
+    }
+
+    public TrainingProgram createTrainingProgram(TrainingProgram trainingProgram) {
+        return trainingProgramRepository.save(trainingProgram);
+    }
+
+    public TrainingProgram updateTrainingProgram(Long id, TrainingProgram programDetails) {
+        TrainingProgram program = trainingProgramRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("TrainingProgram not found with id: " + id));
+
+        program.setAssessmentForm(programDetails.getAssessmentForm());
+        program.setTitle(programDetails.getTitle());
+        program.setStartDate(programDetails.getStartDate());
+        program.setEndDate(programDetails.getEndDate());
+        program.setDurationDays(programDetails.getDurationDays());
+        program.setSponsoringAgency(programDetails.getSponsoringAgency());
+        program.setOrganization(programDetails.getOrganization());
+        program.setPlace(programDetails.getPlace());
+        program.setParticipationType(programDetails.getParticipationType());
+        program.setRole(programDetails.getRole());
+        program.setSelfApiScore(programDetails.getSelfApiScore());
+        program.setHodApiScore(programDetails.getHodApiScore());
+        program.setHodRemarks(programDetails.getHodRemarks());
+        return trainingProgramRepository.save(program);
+    }
+
+    public void deleteTrainingProgram(Long id) {
+        if (!trainingProgramRepository.existsById(id)) {
+            throw new ResourceNotFoundException("TrainingProgram not found with id: " + id);
+        }
+        trainingProgramRepository.deleteById(id);
+    }
+}
+package com.example.api_score.service;
+
+import com.example.api_score.exception.ResourceNotFoundException;
+import com.example.api_score.model.ProfessionalMembership;
+import com.example.api_score.repository.ProfessionalMembershipRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+
+@Service
+public class ProfessionalMembershipService {
+
+    private final ProfessionalMembershipRepository professionalMembershipRepository;
+
+    @Autowired
+    public ProfessionalMembershipService(ProfessionalMembershipRepository professionalMembershipRepository) {
+        this.professionalMembershipRepository = professionalMembershipRepository;
+    }
+
+    public List<ProfessionalMembership> getAllProfessionalMemberships() {
+        return professionalMembershipRepository.findAll();
+    }
+
+    public ProfessionalMembership getProfessionalMembershipById(Long id) {
+        return professionalMembershipRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("ProfessionalMembership not found with id: " + id));
+    }
+
+    public ProfessionalMembership createProfessionalMembership(ProfessionalMembership professionalMembership) {
+        return professionalMembershipRepository.save(professionalMembership);
+    }
+
+    public ProfessionalMembership updateProfessionalMembership(Long id, ProfessionalMembership membershipDetails) {
+        ProfessionalMembership membership = professionalMembershipRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("ProfessionalMembership not found with id: " + id));
+
+        membership.setAssessmentForm(membershipDetails.getAssessmentForm());
+        membership.setBodyName(membershipDetails.getBodyName());
+        membership.setMembershipIdNumber(membershipDetails.getMembershipIdNumber());
+        membership.setMembershipType(membershipDetails.getMembershipType());
+        membership.setSelfApiScore(membershipDetails.getSelfApiScore());
+        membership.setHodApiScore(membershipDetails.getHodApiScore());
+        return professionalMembershipRepository.save(membership);
+    }
+
+    public void deleteProfessionalMembership(Long id) {
+        if (!professionalMembershipRepository.existsById(id)) {
+            throw new ResourceNotFoundException("ProfessionalMembership not found with id: " + id);
+        }
+        professionalMembershipRepository.deleteById(id);
+    }
+}
+package com.example.api_score.service;
+
+import com.example.api_score.exception.ResourceNotFoundException;
+import com.example.api_score.model.ResearchProject;
+import com.example.api_score.repository.ResearchProjectRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+
+@Service
+public class ResearchProjectService {
+
+    private final ResearchProjectRepository researchProjectRepository;
+
+    @Autowired
+    public ResearchProjectService(ResearchProjectRepository researchProjectRepository) {
+        this.researchProjectRepository = researchProjectRepository;
+    }
+
+    public List<ResearchProject> getAllResearchProjects() {
+        return researchProjectRepository.findAll();
+    }
+
+    public ResearchProject getResearchProjectById(Long id) {
+        return researchProjectRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("ResearchProject not found with id: " + id));
+    }
+
+    public ResearchProject createResearchProject(ResearchProject researchProject) {
+        return researchProjectRepository.save(researchProject);
+    }
+
+    public ResearchProject updateResearchProject(Long id, ResearchProject projectDetails) {
+        ResearchProject project = researchProjectRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("ResearchProject not found with id: " + id));
+
+        project.setAssessmentForm(projectDetails.getAssessmentForm());
+        project.setTitle(projectDetails.getTitle());
+        project.setSponsoringAgency(projectDetails.getSponsoringAgency());
+        project.setDuration(projectDetails.getDuration());
+        project.setSanctionDate(projectDetails.getSanctionDate());
+        project.setStatus(projectDetails.getStatus());
+        project.setAmountSanctioned(projectDetails.getAmountSanctioned());
+        project.setRole(projectDetails.getRole());
+        project.setProjectType(projectDetails.getProjectType());
+        project.setSelfApiScore(projectDetails.getSelfApiScore());
+        project.setHodApiScore(projectDetails.getHodApiScore());
+        return researchProjectRepository.save(project);
+    }
+
+    public void deleteResearchProject(Long id) {
+        if (!researchProjectRepository.existsById(id)) {
+            throw new ResourceNotFoundException("ResearchProject not found with id: " + id);
+        }
+        researchProjectRepository.deleteById(id);
+    }
+}
+package com.example.api_score.service;
+
+import com.example.api_score.exception.ResourceNotFoundException;
+import com.example.api_score.model.Activity;
+import com.example.api_score.repository.ActivityRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+
+@Service
+public class ActivityService {
+
+    private final ActivityRepository activityRepository;
+
+    @Autowired
+    public ActivityService(ActivityRepository activityRepository) {
+        this.activityRepository = activityRepository;
+    }
+
+    public List<Activity> getAllActivities() {
+        return activityRepository.findAll();
+    }
+
+    public Activity getActivityById(Long id) {
+        return activityRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Activity not found with id: " + id));
+    }
+
+    public Activity createActivity(Activity activity) {
+        return activityRepository.save(activity);
+    }
+
+    public Activity updateActivity(Long id, Activity activityDetails) {
+        Activity activity = activityRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Activity not found with id: " + id));
+
+        activity.setAssessmentForm(activityDetails.getAssessmentForm());
+        activity.setCategory(activityDetails.getCategory());
+        activity.setDescription(activityDetails.getDescription());
+        activity.setRole(activityDetails.getRole());
+        activity.setSelfApiScore(activityDetails.getSelfApiScore());
+        activity.setHodApiScore(activityDetails.getHodApiScore());
+        activity.setHodRemarks(activityDetails.getHodRemarks());
+        return activityRepository.save(activity);
+    }
+
+    public void deleteActivity(Long id) {
+        if (!activityRepository.existsById(id)) {
+            throw new ResourceNotFoundException("Activity not found with id: " + id);
+        }
+        activityRepository.deleteById(id);
+    }
+}
+package com.example.api_score.service;
+
+import com.example.api_score.exception.ResourceNotFoundException;
+import com.example.api_score.model.FacultyProfile;
+import com.example.api_score.repository.FacultyProfileRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+
+@Service
+public class FacultyProfileService {
+
+    private final FacultyProfileRepository facultyProfileRepository;
+
+    @Autowired
+    public FacultyProfileService(FacultyProfileRepository facultyProfileRepository) {
+        this.facultyProfileRepository = facultyProfileRepository;
+    }
+
+    public List<FacultyProfile> getAllFacultyProfiles() {
+        return facultyProfileRepository.findAll();
+    }
+
+    public FacultyProfile getFacultyProfileById(Long id) {
+        return facultyProfileRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("FacultyProfile not found with id: " + id));
+    }
+
+    public FacultyProfile createFacultyProfile(FacultyProfile facultyProfile) {
+        return facultyProfileRepository.save(facultyProfile);
+    }
+
+    public FacultyProfile updateFacultyProfile(Long id, FacultyProfile profileDetails) {
+        FacultyProfile profile = facultyProfileRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("FacultyProfile not found with id: " + id));
+
+        profile.setUser(profileDetails.getUser());
+        profile.setQualifications(profileDetails.getQualifications());
+        profile.setPresentDesignation(profileDetails.getPresentDesignation());
+        profile.setPayScale(profileDetails.getPayScale());
+        profile.setGrossPay(profileDetails.getGrossPay());
+        profile.setSpecialization(profileDetails.getSpecialization());
+        profile.setCurrentInterest(profileDetails.getCurrentInterest());
+        return facultyProfileRepository.save(profile);
+    }
+
+    public void deleteFacultyProfile(Long id) {
+        if (!facultyProfileRepository.existsById(id)) {
+            throw new ResourceNotFoundException("FacultyProfile not found with id: " + id);
+        }
+        facultyProfileRepository.deleteById(id);
+    }
+}
+package com.example.api_score.service;
+
+import com.example.api_score.exception.ResourceNotFoundException;
+import com.example.api_score.model.CourseTaught;
+import com.example.api_score.repository.CourseTaughtRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+
+@Service
+public class CourseTaughtService {
+
+    private final CourseTaughtRepository courseTaughtRepository;
+
+    @Autowired
+    public CourseTaughtService(CourseTaughtRepository courseTaughtRepository) {
+        this.courseTaughtRepository = courseTaughtRepository;
+    }
+
+    public List<CourseTaught> getAllCoursesTaught() {
+        return courseTaughtRepository.findAll();
+    }
+
+    public CourseTaught getCourseTaughtById(Long id) {
+        return courseTaughtRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("CourseTaught not found with id: " + id));
+    }
+
+    public CourseTaught createCourseTaught(CourseTaught courseTaught) {
+        return courseTaughtRepository.save(courseTaught);
+    }
+
+    public CourseTaught updateCourseTaught(Long id, CourseTaught courseDetails) {
+        CourseTaught course = courseTaughtRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("CourseTaught not found with id: " + id));
+
+        course.setAssessmentForm(courseDetails.getAssessmentForm());
+        course.setSemester(courseDetails.getSemester());
+        course.setCourseCode(courseDetails.getCourseCode());
+        course.setCourseTitle(courseDetails.getCourseTitle());
+        course.setContactHoursPerWeek(courseDetails.getContactHoursPerWeek());
+        course.setScheduledHours(courseDetails.getScheduledHours());
+        course.setEngagedHours(courseDetails.getEngagedHours());
+        course.setSelfApiScore(courseDetails.getSelfApiScore());
+        course.setHodApiScore(courseDetails.getHodApiScore());
+        course.setHodRemarks(courseDetails.getHodRemarks());
+        return courseTaughtRepository.save(course);
+    }
+
+    public void deleteCourseTaught(Long id) {
+        if (!courseTaughtRepository.existsById(id)) {
+            throw new ResourceNotFoundException("CourseTaught not found with id: " + id);
+        }
+        courseTaughtRepository.deleteById(id);
+    }
+}
+package com.example.api_score.service;
+
+import com.example.api_score.exception.ResourceNotFoundException;
+import com.example.api_score.model.BookChapter;
+import com.example.api_score.repository.BookChapterRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+
+@Service
+public class BookChapterService {
+
+    private final BookChapterRepository bookChapterRepository;
+
+    @Autowired
+    public BookChapterService(BookChapterRepository bookChapterRepository) {
+        this.bookChapterRepository = bookChapterRepository;
+    }
+
+    public List<BookChapter> getAllBookChapters() {
+        return bookChapterRepository.findAll();
+    }
+
+    public BookChapter getBookChapterById(Long id) {
+        return bookChapterRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("BookChapter not found with id: " + id));
+    }
+
+    public BookChapter createBookChapter(BookChapter bookChapter) {
+        return bookChapterRepository.save(bookChapter);
+    }
+
+    public BookChapter updateBookChapter(Long id, BookChapter bookChapterDetails) {
+        BookChapter bookChapter = bookChapterRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("BookChapter not found with id: " + id));
+
+        bookChapter.setAssessmentForm(bookChapterDetails.getAssessmentForm());
+        bookChapter.setType(bookChapterDetails.getType());
+        bookChapter.setTitle(bookChapterDetails.getTitle());
+        bookChapter.setAuthors(bookChapterDetails.getAuthors());
+        bookChapter.setPublisher(bookChapterDetails.getPublisher());
+        bookChapter.setPublisherLevel(bookChapterDetails.getPublisherLevel());
+        bookChapter.setIsbnIssn(bookChapterDetails.getIsbnIssn());
+        bookChapter.setPeerReviewed(bookChapterDetails.getPeerReviewed());
+        bookChapter.setSelfApiScore(bookChapterDetails.getSelfApiScore());
+        bookChapter.setHodApiScore(bookChapterDetails.getHodApiScore());
+        return bookChapterRepository.save(bookChapter);
+    }
+
+    public void deleteBookChapter(Long id) {
+        if (!bookChapterRepository.existsById(id)) {
+            throw new ResourceNotFoundException("BookChapter not found with id: " + id);
+        }
+        bookChapterRepository.deleteById(id);
+    }
+}
+package com.example.api_score.service;
+
+import com.example.api_score.exception.ResourceNotFoundException;
+import com.example.api_score.model.ResearchGuidance;
+import com.example.api_score.repository.ResearchGuidanceRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+
+@Service
+public class ResearchGuidanceService {
+
+    private final ResearchGuidanceRepository researchGuidanceRepository;
+
+    @Autowired
+    public ResearchGuidanceService(ResearchGuidanceRepository researchGuidanceRepository) {
+        this.researchGuidanceRepository = researchGuidanceRepository;
+    }
+
+    public List<ResearchGuidance> getAllResearchGuidances() {
+        return researchGuidanceRepository.findAll();
+    }
+
+    public ResearchGuidance getResearchGuidanceById(Long id) {
+        return researchGuidanceRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("ResearchGuidance not found with id: " + id));
+    }
+
+    public ResearchGuidance createResearchGuidance(ResearchGuidance researchGuidance) {
+        return researchGuidanceRepository.save(researchGuidance);
+    }
+
+    public ResearchGuidance updateResearchGuidance(Long id, ResearchGuidance guidanceDetails) {
+        ResearchGuidance guidance = researchGuidanceRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("ResearchGuidance not found with id: " + id));
+
+        guidance.setAssessmentForm(guidanceDetails.getAssessmentForm());
+        guidance.setStudentName(guidanceDetails.getStudentName());
+        guidance.setEnrollmentNo(guidanceDetails.getEnrollmentNo());
+        guidance.setThesisTitle(guidanceDetails.getThesisTitle());
+        guidance.setJointSupervisors(guidanceDetails.getJointSupervisors());
+        guidance.setLevel(guidanceDetails.getLevel());
+        guidance.setStatus(guidanceDetails.getStatus());
+        guidance.setSelfApiScore(guidanceDetails.getSelfApiScore());
+        guidance.setHodApiScore(guidanceDetails.getHodApiScore());
+        return researchGuidanceRepository.save(guidance);
+    }
+
+    public void deleteResearchGuidance(Long id) {
+        if (!researchGuidanceRepository.existsById(id)) {
+            throw new ResourceNotFoundException("ResearchGuidance not found with id: " + id);
+        }
+        researchGuidanceRepository.deleteById(id);
+    }
+}
+package com.example.api_score.service;
+
+import com.example.api_score.exception.ResourceNotFoundException;
+import com.example.api_score.model.ResearchPaper;
+import com.example.api_score.repository.ResearchPaperRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+
+@Service
+public class ResearchPaperService {
+
+    private final ResearchPaperRepository researchPaperRepository;
+
+    @Autowired
+    public ResearchPaperService(ResearchPaperRepository researchPaperRepository) {
+        this.researchPaperRepository = researchPaperRepository;
+    }
+
+    public List<ResearchPaper> getAllResearchPapers() {
+        return researchPaperRepository.findAll();
+    }
+
+    public ResearchPaper getResearchPaperById(Long id) {
+        return researchPaperRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("ResearchPaper not found with id: " + id));
+    }
+
+    public ResearchPaper createResearchPaper(ResearchPaper researchPaper) {
+        return researchPaperRepository.save(researchPaper);
+    }
+
+    public ResearchPaper updateResearchPaper(Long id, ResearchPaper paperDetails) {
+        ResearchPaper paper = researchPaperRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("ResearchPaper not found with id: " + id));
+
+        paper.setAssessmentForm(paperDetails.getAssessmentForm());
+        paper.setAuthors(paperDetails.getAuthors());
+        paper.setTitle(paperDetails.getTitle());
+        paper.setPublicationReference(paperDetails.getPublicationReference());
+        paper.setPublicationType(paperDetails.getPublicationType());
+        paper.setImpactFactor(paperDetails.getImpactFactor());
+        paper.setIndexed(paperDetails.getIndexed());
+        paper.setSelfApiScore(paperDetails.getSelfApiScore());
+        paper.setHodApiScore(paperDetails.getHodApiScore());
+        paper.setHodRemarks(paperDetails.getHodRemarks());
+        return researchPaperRepository.save(paper);
+    }
+
+    public void deleteResearchPaper(Long id) {
+        if (!researchPaperRepository.existsById(id)) {
+            throw new ResourceNotFoundException("ResearchPaper not found with id: " + id);
+        }
+        researchPaperRepository.deleteById(id);
+    }
+}
+package com.example.api_score.service;
+
+import com.example.api_score.exception.ResourceNotFoundException;
+import com.example.api_score.model.AssessmentForm;
+import com.example.api_score.repository.AssessmentFormRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+
+@Service
+public class AssessmentFormService {
+
+    private final AssessmentFormRepository assessmentFormRepository;
+
+    @Autowired
+    public AssessmentFormService(AssessmentFormRepository assessmentFormRepository) {
+        this.assessmentFormRepository = assessmentFormRepository;
+    }
+
+    public List<AssessmentForm> getAllAssessmentForms() {
+        return assessmentFormRepository.findAll();
+    }
+
+    public AssessmentForm getAssessmentFormById(Long id) {
+        return assessmentFormRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("AssessmentForm not found with id: " + id));
+    }
+
+    public AssessmentForm createAssessmentForm(AssessmentForm assessmentForm) {
+        return assessmentFormRepository.save(assessmentForm);
+    }
+
+    public AssessmentForm updateAssessmentForm(Long id, AssessmentForm formDetails) {
+        AssessmentForm form = assessmentFormRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("AssessmentForm not found with id: " + id));
+
+        form.setFaculty(formDetails.getFaculty());
+        form.setAcademicYear(formDetails.getAcademicYear());
+        form.setStatus(formDetails.getStatus());
+        form.setTotalApiScore(formDetails.getTotalApiScore());
+        form.setFacultySubmittedAt(formDetails.getFacultySubmittedAt());
+        form.setHodReviewedAt(formDetails.getHodReviewedAt());
+        form.setDeanReviewedAt(formDetails.getDeanReviewedAt());
+        form.setVcReviewedAt(formDetails.getVcReviewedAt());
+        return assessmentFormRepository.save(form);
+    }
+
+    public void deleteAssessmentForm(Long id) {
+        if (!assessmentFormRepository.existsById(id)) {
+            throw new ResourceNotFoundException("AssessmentForm not found with id: " + id);
+        }
+        assessmentFormRepository.deleteById(id);
+    }
+}
+package com.example.api_score.service;
+
+import com.example.api_score.exception.ResourceNotFoundException;
+import com.example.api_score.model.ApiScoreSummary;
+import com.example.api_score.repository.ApiScoreSummaryRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+
+@Service
+public class ApiScoreSummaryService {
+
+    private final ApiScoreSummaryRepository apiScoreSummaryRepository;
+
+    @Autowired
+    public ApiScoreSummaryService(ApiScoreSummaryRepository apiScoreSummaryRepository) {
+        this.apiScoreSummaryRepository = apiScoreSummaryRepository;
+    }
+
+    public List<ApiScoreSummary> getAllApiScoreSummaries() {
+        return apiScoreSummaryRepository.findAll();
+    }
+
+    public ApiScoreSummary getApiScoreSummaryById(Long id) {
+        return apiScoreSummaryRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("ApiScoreSummary not found with id: " + id));
+    }
+
+    public ApiScoreSummary createApiScoreSummary(ApiScoreSummary apiScoreSummary) {
+        return apiScoreSummaryRepository.save(apiScoreSummary);
+    }
+
+    public ApiScoreSummary updateApiScoreSummary(Long id, ApiScoreSummary summaryDetails) {
+        ApiScoreSummary summary = apiScoreSummaryRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("ApiScoreSummary not found with id: " + id));
+
+        summary.setAssessmentForm(summaryDetails.getAssessmentForm());
+        summary.setCategory(summaryDetails.getCategory());
+        summary.setSelfAssessedScore(summaryDetails.getSelfAssessedScore());
+        summary.setHodVerifiedScore(summaryDetails.getHodVerifiedScore());
+        summary.setMaxAllowedScore(summaryDetails.getMaxAllowedScore());
+        return apiScoreSummaryRepository.save(summary);
+    }
+
+    public void deleteApiScoreSummary(Long id) {
+        if (!apiScoreSummaryRepository.existsById(id)) {
+            throw new ResourceNotFoundException("ApiScoreSummary not found with id: " + id);
+        }
+        apiScoreSummaryRepository.deleteById(id);
+    }
+}
+package com.example.api_score;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+@SpringBootApplication
+public class ApiScoreApplication {
+
+	public static void main(String[] args) {
+		SpringApplication.run(ApiScoreApplication.class, args);
+	}
+
+}
+package com.example.api_score.model;
+
+import jakarta.persistence.*;
+import java.math.BigDecimal;
+import java.util.HashSet;
+import java.util.Set;
+
+@Entity
+@Table(name = "research_papers")
+public class ResearchPaper {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "paper_id")
+    private Long paperId;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "form_id", nullable = false)
+    private AssessmentForm assessmentForm;
+
+    @OneToMany(mappedBy = "researchPaper", cascade = CascadeType.ALL, orphanRemoval = true)
+    private Set<PaperAuthor> authors = new HashSet<>();
+
+    @Column(name = "title")
+    private String title;
+
+    @Column(name = "publication_reference")
+    private String publicationReference;
+
+    @Column(name = "publication_type")
+    private String publicationType;
+
+    @Column(name = "impact_factor")
+    private BigDecimal impactFactor;
+
+    @Column(name = "is_indexed")
+    private Boolean isIndexed;
+
+    @Column(name = "self_api_score")
+    private BigDecimal selfApiScore;
+
+    @Column(name = "hod_api_score")
+    private BigDecimal hodApiScore;
+
+    @Column(name = "hod_remarks")
+    private String hodRemarks;
+
+    public Long getPaperId() {
+        return paperId;
+    }
+
+    public void setPaperId(Long paperId) {
+        this.paperId = paperId;
+    }
+
+    public AssessmentForm getAssessmentForm() {
+        return assessmentForm;
+    }
+
+    public void setAssessmentForm(AssessmentForm assessmentForm) {
+        this.assessmentForm = assessmentForm;
+    }
+
+    public Set<PaperAuthor> getAuthors() {
+        return authors;
+    }
+
+    public void setAuthors(Set<PaperAuthor> authors) {
+        this.authors = authors;
+    }
+
+    public String getTitle() {
+        return title;
+    }
+
+    public void setTitle(String title) {
+        this.title = title;
+    }
+
+    public String getPublicationReference() {
+        return publicationReference;
+    }
+
+    public void setPublicationReference(String publicationReference) {
+        this.publicationReference = publicationReference;
+    }
+
+    public String getPublicationType() {
+        return publicationType;
+    }
+
+    public void setPublicationType(String publicationType) {
+        this.publicationType = publicationType;
+    }
+
+    public BigDecimal getImpactFactor() {
+        return impactFactor;
+    }
+
+    public void setImpactFactor(BigDecimal impactFactor) {
+        this.impactFactor = impactFactor;
+    }
+
+    public Boolean getIndexed() {
+        return isIndexed;
+    }
+
+    public void setIndexed(Boolean indexed) {
+        isIndexed = indexed;
+    }
+
+    public BigDecimal getSelfApiScore() {
+        return selfApiScore;
+    }
+
+    public void setSelfApiScore(BigDecimal selfApiScore) {
+        this.selfApiScore = selfApiScore;
+    }
+
+    public BigDecimal getHodApiScore() {
+        return hodApiScore;
+    }
+
+    public void setHodApiScore(BigDecimal hodApiScore) {
+        this.hodApiScore = hodApiScore;
+    }
+
+    public String getHodRemarks() {
+        return hodRemarks;
+    }
+
+    public void setHodRemarks(String hodRemarks) {
+        this.hodRemarks = hodRemarks;
+    }
+}
+package com.example.api_score.model;
+
+import jakarta.persistence.*;
+import java.math.BigDecimal;
+
+@Entity
+@Table(name = "professional_memberships")
+public class ProfessionalMembership {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "membership_id")
+    private Long membershipId;
+
+    @ManyToOne
+    @JoinColumn(name = "form_id", referencedColumnName = "form_id")
+    private AssessmentForm assessmentForm;
+
+    @Column(name = "body_name")
+    private String bodyName;
+
+    @Column(name = "membership_id_number")
+    private String membershipIdNumber;
+
+    @Column(name = "membership_type")
+    private String membershipType;
+
+    @Column(name = "self_api_score")
+    private BigDecimal selfApiScore;
+
+    @Column(name = "hod_api_score")
+    private BigDecimal hodApiScore;
+
+    // Getters and Setters
+    public Long getMembershipId() {
+        return membershipId;
+    }
+
+    public void setMembershipId(Long membershipId) {
+        this.membershipId = membershipId;
+    }
+
+    public AssessmentForm getAssessmentForm() {
+        return assessmentForm;
+    }
+
+    public void setAssessmentForm(AssessmentForm assessmentForm) {
+        this.assessmentForm = assessmentForm;
+    }
+
+    public String getBodyName() {
+        return bodyName;
+    }
+
+    public void setBodyName(String bodyName) {
+        this.bodyName = bodyName;
+    }
+
+    public String getMembershipIdNumber() {
+        return membershipIdNumber;
+    }
+
+    public void setMembershipIdNumber(String membershipIdNumber) {
+        this.membershipIdNumber = membershipIdNumber;
+    }
+
+    public String getMembershipType() {
+        return membershipType;
+    }
+
+    public void setMembershipType(String membershipType) {
+        this.membershipType = membershipType;
+    }
+
+    public BigDecimal getSelfApiScore() {
+        return selfApiScore;
+    }
+
+    public void setSelfApiScore(BigDecimal selfApiScore) {
+        this.selfApiScore = selfApiScore;
+    }
+
+    public BigDecimal getHodApiScore() {
+        return hodApiScore;
+    }
+
+    public void setHodApiScore(BigDecimal hodApiScore) {
+        this.hodApiScore = hodApiScore;
+    }
+}
+package com.example.api_score.model;
+
+import com.example.api_score.appUser.AppUser;
+import jakarta.persistence.*;
+
+import java.math.BigDecimal;
+
+@Entity
+@Table(name = "faculty_profiles")
+public class FacultyProfile {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "profile_id")
+    private Long profileId;
+
+    @OneToOne
+    @JoinColumn(name = "user_id", referencedColumnName = "user_id")
+    private AppUser user;
+
+    @Column(name = "qualifications")
+    private String qualifications;
+
+    @Column(name = "present_designation")
+    private String presentDesignation;
+
+    @Column(name = "pay_scale")
+    private String payScale;
+
+    @Column(name = "gross_pay")
+    private BigDecimal grossPay;
+
+    @Column(name = "specialization")
+    private String specialization;
+
+    @Column(name = "current_interest")
+    private String currentInterest;
+
+    // Getters and Setters
+    public Long getProfileId() {
+        return profileId;
+    }
+
+    public void setProfileId(Long profileId) {
+        this.profileId = profileId;
+    }
+
+    public AppUser getUser() {
+        return user;
+    }
+
+    public void setUser(AppUser user) {
+        this.user = user;
+    }
+
+    public String getQualifications() {
+        return qualifications;
+    }
+
+    public void setQualifications(String qualifications) {
+        this.qualifications = qualifications;
+    }
+
+    public String getPresentDesignation() {
+        return presentDesignation;
+    }
+
+    public void setPresentDesignation(String presentDesignation) {
+        this.presentDesignation = presentDesignation;
+    }
+
+    public String getPayScale() {
+        return payScale;
+    }
+
+    public void setPayScale(String payScale) {
+        this.payScale = payScale;
+    }
+
+    public BigDecimal getGrossPay() {
+        return grossPay;
+    }
+
+    public void setGrossPay(BigDecimal grossPay) {
+        this.grossPay = grossPay;
+    }
+
+    public String getSpecialization() {
+        return specialization;
+    }
+
+    public void setSpecialization(String specialization) {
+        this.specialization = specialization;
+    }
+
+    public String getCurrentInterest() {
+        return currentInterest;
+    }
+
+    public void setCurrentInterest(String currentInterest) {
+        this.currentInterest = currentInterest;
+    }
+}
+package com.example.api_score.model;
+
+import jakarta.persistence.*;
+import java.math.BigDecimal;
+import java.util.Set;
+import java.util.HashSet;
+
+@Entity
+@Table(name = "research_guidance")
+public class ResearchGuidance {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "guidance_id")
+    private Long guidanceId;
+
+    @ManyToOne
+    @JoinColumn(name = "form_id", referencedColumnName = "form_id")
+    private AssessmentForm assessmentForm;
+
+    @Column(name = "student_name")
+    private String studentName;
+
+    @Column(name = "enrollment_no")
+    private String enrollmentNo;
+
+    @Column(name = "thesis_title")
+    private String thesisTitle;
+
+    @OneToMany(mappedBy = "researchGuidance", cascade = CascadeType.ALL, orphanRemoval = true)
+    private Set<GuidanceSupervisor> supervisors = new HashSet<>();
+
+    @Column(name = "level")
+    private String level;
+
+    @Column(name = "status")
+    private String status;
+
+    @Column(name = "self_api_score")
+    private BigDecimal selfApiScore;
+
+    @Column(name = "hod_api_score")
+    private BigDecimal hodApiScore;
+
+    // Getters and Setters
+    public Long getGuidanceId() {
+        return guidanceId;
+    }
+
+    public void setGuidanceId(Long guidanceId) {
+        this.guidanceId = guidanceId;
+    }
+
+    public AssessmentForm getAssessmentForm() {
+        return assessmentForm;
+    }
+
+    public void setAssessmentForm(AssessmentForm assessmentForm) {
+        this.assessmentForm = assessmentForm;
+    }
+
+    public String getStudentName() {
+        return studentName;
+    }
+
+    public void setStudentName(String studentName) {
+        this.studentName = studentName;
+    }
+
+    public String getEnrollmentNo() {
+        return enrollmentNo;
+    }
+
+    public void setEnrollmentNo(String enrollmentNo) {
+        this.enrollmentNo = enrollmentNo;
+    }
+
+    public String getThesisTitle() {
+        return thesisTitle;
+    }
+
+    public void setThesisTitle(String thesisTitle) {
+        this.thesisTitle = thesisTitle;
+    }
+
+    public Set<GuidanceSupervisor> getSupervisors() {
+        return supervisors;
+    }
+
+    public void setSupervisors(Set<GuidanceSupervisor> supervisors) {
+        this.supervisors = supervisors;
+    }
+
+    public String getLevel() {
+        return level;
+    }
+
+    public void setLevel(String level) {
+        this.level = level;
+    }
+
+    public String getStatus() {
+        return status;
+    }
+
+    public void setStatus(String status) {
+        this.status = status;
+    }
+
+    public BigDecimal getSelfApiScore() {
+        return selfApiScore;
+    }
+
+    public void setSelfApiScore(BigDecimal selfApiScore) {
+        this.selfApiScore = selfApiScore;
+    }
+
+    public BigDecimal getHodApiScore() {
+        return hodApiScore;
+    }
+
+    public void setHodApiScore(BigDecimal hodApiScore) {
+        this.hodApiScore = hodApiScore;
+    }
+}
+package com.example.api_score.model;
+
+import com.example.api_score.appUser.AppUser;
+import jakarta.persistence.*;
+import java.math.BigDecimal;
+import java.util.Date;
+
+@Entity
+@Table(name = "assessment_forms")
+public class AssessmentForm {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "form_id")
+    private Long formId;
+
+    @ManyToOne
+    @JoinColumn(name = "faculty_id", referencedColumnName = "user_id")
+    private AppUser faculty;
+
+    @Column(name = "academic_year")
+    private String academicYear;
+
+    @Column(name = "status")
+    private String status;
+
+    @Column(name = "total_api_score")
+    private BigDecimal totalApiScore;
+
+    @Column(name = "faculty_submitted_at")
+    @Temporal(TemporalType.TIMESTAMP)
+    private Date facultySubmittedAt;
+
+    @Column(name = "hod_reviewed_at")
+    @Temporal(TemporalType.TIMESTAMP)
+    private Date hodReviewedAt;
+
+    @Column(name = "dean_reviewed_at")
+    @Temporal(TemporalType.TIMESTAMP)
+    private Date deanReviewedAt;
+
+    @Column(name = "vc_reviewed_at")
+    @Temporal(TemporalType.TIMESTAMP)
+    private Date vcReviewedAt;
+
+    @Column(name = "created_at", updatable = false)
+    @Temporal(TemporalType.TIMESTAMP)
+    private Date createdAt;
+
+    @Column(name = "updated_at")
+    @Temporal(TemporalType.TIMESTAMP)
+    private Date updatedAt;
+
+    // Getters and Setters
+    public Long getFormId() {
+        return formId;
+    }
+
+    public void setFormId(Long formId) {
+        this.formId = formId;
+    }
+
+    public AppUser getFaculty() {
+        return faculty;
+    }
+
+    public void setFaculty(AppUser faculty) {
+        this.faculty = faculty;
+    }
+
+
+    public String getAcademicYear() {
+        return academicYear;
+    }
+
+    public void setAcademicYear(String academicYear) {
+        this.academicYear = academicYear;
+    }
+
+    public String getStatus() {
+        return status;
+    }
+
+    public void setStatus(String status) {
+        this.status = status;
+    }
+
+    public BigDecimal getTotalApiScore() {
+        return totalApiScore;
+    }
+
+    public void setTotalApiScore(BigDecimal totalApiScore) {
+        this.totalApiScore = totalApiScore;
+    }
+
+    public Date getFacultySubmittedAt() {
+        return facultySubmittedAt;
+    }
+
+    public void setFacultySubmittedAt(Date facultySubmittedAt) {
+        this.facultySubmittedAt = facultySubmittedAt;
+    }
+
+    public Date getHodReviewedAt() {
+        return hodReviewedAt;
+    }
+
+    public void setHodReviewedAt(Date hodReviewedAt) {
+        this.hodReviewedAt = hodReviewedAt;
+    }
+
+    public Date getDeanReviewedAt() {
+        return deanReviewedAt;
+    }
+
+    public void setDeanReviewedAt(Date deanReviewedAt) {
+        this.deanReviewedAt = deanReviewedAt;
+    }
+
+    public Date getVcReviewedAt() {
+        return vcReviewedAt;
+    }
+
+    public void setVcReviewedAt(Date vcReviewedAt) {
+        this.vcReviewedAt = vcReviewedAt;
+    }
+
+    public Date getCreatedAt() {
+        return createdAt;
+    }
+
+    public void setCreatedAt(Date createdAt) {
+        this.createdAt = createdAt;
+    }
+
+    public Date getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public void setUpdatedAt(Date updatedAt) {
+        this.updatedAt = updatedAt;
+    }
+}
+package com.example.api_score.model;
+
+import jakarta.persistence.*;
+import java.math.BigDecimal;
+
+@Entity
+@Table(name = "api_score_summary")
+public class ApiScoreSummary {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "summary_id")
+    private Long summaryId;
+
+    @ManyToOne
+    @JoinColumn(name = "form_id", referencedColumnName = "form_id")
+    private AssessmentForm assessmentForm;
+
+    @Column(name = "category")
+    private String category;
+
+    @Column(name = "self_assessed_score")
+    private BigDecimal selfAssessedScore;
+
+    @Column(name = "hod_verified_score")
+    private BigDecimal hodVerifiedScore;
+
+    @Column(name = "max_allowed_score")
+    private BigDecimal maxAllowedScore;
+
+    // Getters and Setters
+    public Long getSummaryId() {
+        return summaryId;
+    }
+
+    public void setSummaryId(Long summaryId) {
+        this.summaryId = summaryId;
+    }
+
+    public AssessmentForm getAssessmentForm() {
+        return assessmentForm;
+    }
+
+    public void setAssessmentForm(AssessmentForm assessmentForm) {
+        this.assessmentForm = assessmentForm;
+    }
+
+    public String getCategory() {
+        return category;
+    }
+
+    public void setCategory(String category) {
+        this.category = category;
+    }
+
+    public BigDecimal getSelfAssessedScore() {
+        return selfAssessedScore;
+    }
+
+    public void setSelfAssessedScore(BigDecimal selfAssessedScore) {
+        this.selfAssessedScore = selfAssessedScore;
+    }
+
+    public BigDecimal getHodVerifiedScore() {
+        return hodVerifiedScore;
+    }
+
+    public void setHodVerifiedScore(BigDecimal hodVerifiedScore) {
+        this.hodVerifiedScore = hodVerifiedScore;
+    }
+
+    public BigDecimal getMaxAllowedScore() {
+        return maxAllowedScore;
+    }
+
+    public void setMaxAllowedScore(BigDecimal maxAllowedScore) {
+        this.maxAllowedScore = maxAllowedScore;
+    }
+}
+package com.example.api_score.model;
+
+import jakarta.persistence.*;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+@Getter
+@Setter
+@NoArgsConstructor
+@Entity
+@Table(name = "ug_projects_guidance")
+public class UgProjectGuidance {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "ug_project_id")
+    private Long ugProjectId;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "form_id", nullable = false)
+    private AssessmentForm assessmentForm;
+
+    @Column(name = "num_projects")
+    private Integer numProjects;
+
+    @Column(name = "num_students")
+    private Integer numStudents;
+}
+package com.example.api_score.model;
+
+import jakarta.persistence.*;
+import java.math.BigDecimal;
+import java.util.Set;
+import java.util.HashSet;
+
+@Entity
+@Table(name = "books_chapters")
+public class BookChapter {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "book_id")
+    private Long bookId;
+
+    @ManyToOne
+    @JoinColumn(name = "form_id", referencedColumnName = "form_id")
+    private AssessmentForm assessmentForm;
+
+    @Column(name = "type")
+    private String type;
+
+    @Column(name = "title")
+    private String title;
+
+    @OneToMany(mappedBy = "bookChapter", cascade = CascadeType.ALL, orphanRemoval = true)
+    private Set<BookAuthor> authors = new HashSet<>();
+
+    @Column(name = "publisher")
+    private String publisher;
+
+    @Column(name = "publisher_level")
+    private String publisherLevel;
+
+    @Column(name = "isbn_issn")
+    private String isbnIssn;
+
+    @Column(name = "is_peer_reviewed")
+    private Boolean isPeerReviewed;
+
+    @Column(name = "self_api_score")
+    private BigDecimal selfApiScore;
+
+    @Column(name = "hod_api_score")
+    private BigDecimal hodApiScore;
+
+    // Getters and Setters
+    public Long getBookId() {
+        return bookId;
+    }
+
+    public void setBookId(Long bookId) {
+        this.bookId = bookId;
+    }
+
+    public AssessmentForm getAssessmentForm() {
+        return assessmentForm;
+    }
+
+    public void setAssessmentForm(AssessmentForm assessmentForm) {
+        this.assessmentForm = assessmentForm;
+    }
+
+    public String getType() {
+        return type;
+    }
+
+    public void setType(String type) {
+        this.type = type;
+    }
+
+    public String getTitle() {
+        return title;
+    }
+
+    public void setTitle(String title) {
+        this.title = title;
+    }
+
+    public Set<BookAuthor> getAuthors() {
+        return authors;
+    }
+
+    public void setAuthors(Set<BookAuthor> authors) {
+        this.authors = authors;
+    }
+
+    public String getPublisher() {
+        return publisher;
+    }
+
+    public void setPublisher(String publisher) {
+        this.publisher = publisher;
+    }
+
+    public String getPublisherLevel() {
+        return publisherLevel;
+    }
+
+    public void setPublisherLevel(String publisherLevel) {
+        this.publisherLevel = publisherLevel;
+    }
+
+    public String getIsbnIssn() {
+        return isbnIssn;
+    }
+
+    public void setIsbnIssn(String isbnIssn) {
+        this.isbnIssn = isbnIssn;
+    }
+
+    public Boolean getPeerReviewed() {
+        return isPeerReviewed;
+    }
+
+    public void setPeerReviewed(Boolean peerReviewed) {
+        isPeerReviewed = peerReviewed;
+    }
+
+    public BigDecimal getSelfApiScore() {
+        return selfApiScore;
+    }
+
+    public void setSelfApiScore(BigDecimal selfApiScore) {
+        this.selfApiScore = selfApiScore;
+    }
+
+    public BigDecimal getHodApiScore() {
+        return hodApiScore;
+    }
+
+    public void setHodApiScore(BigDecimal hodApiScore) {
+        this.hodApiScore = hodApiScore;
+    }
+}
+package com.example.api_score.model;
+
+import jakarta.persistence.*;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+@Getter
+@Setter
+@NoArgsConstructor
+@Entity
+@Table(name = "book_authors")
+public class BookAuthor {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "author_id")
+    private Long authorId;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "book_id", nullable = false)
+    private BookChapter bookChapter;
+
+    @Column(name = "name", nullable = false)
+    private String name;
+
+    @Column(name = "author_order", nullable = false)
+    private Integer authorOrder;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "author_role")
+    private AuthorRole role;
+
+    public enum AuthorRole {
+        FIRST,
+        OTHER
+    }
+}
+package com.example.api_score.model;
+
+import jakarta.persistence.*;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+@Getter
+@Setter
+@NoArgsConstructor
+@Entity
+@Table(name = "paper_authors")
+public class PaperAuthor {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "author_id")
+    private Long authorId;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "paper_id", nullable = false)
+    private ResearchPaper researchPaper;
+
+    @Column(name = "name", nullable = false)
+    private String name;
+
+    @Column(name = "author_order", nullable = false)
+    private Integer authorOrder;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "author_role")
+    private AuthorRole role;
+
+    public enum AuthorRole {
+        FIRST,
+        CORRESPONDING,
+        SUPERVISOR,
+        MENTOR,
+        OTHER
+    }
+}
+package com.example.api_score.model;
+
+import jakarta.persistence.*;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.HashSet;
+import java.util.Set;
+
+@Entity
+@Table(name = "research_projects")
+public class ResearchProject {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "project_id")
+    private Long projectId;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "form_id", nullable = false)
+    private AssessmentForm assessmentForm;
+
+    @Column(name = "title")
+    private String title;
+
+    @Column(name = "sponsoring_agency")
+    private String sponsoringAgency;
+
+    @Column(name = "duration")
+    private String duration;
+
+    @Column(name = "sanction_date")
+    private LocalDate sanctionDate;
+
+    @Column(name = "status")
+    private String status;
+
+    @Column(name = "amount_sanctioned")
+    private BigDecimal amountSanctioned;
+
+    @Column(name = "project_type")
+    private String projectType;
+
+    @Column(name = "self_api_score")
+    private BigDecimal selfApiScore;
+
+    @Column(name = "hod_api_score")
+    private BigDecimal hodApiScore;
+
+    @OneToMany(mappedBy = "researchProject", cascade = CascadeType.ALL, orphanRemoval = true)
+    private Set<ProjectInvestigator> investigators = new HashSet<>();
+
+    public Long getProjectId() {
+        return projectId;
+    }
+
+    public void setProjectId(Long projectId) {
+        this.projectId = projectId;
+    }
+
+    public AssessmentForm getAssessmentForm() {
+        return assessmentForm;
+    }
+
+    public void setAssessmentForm(AssessmentForm assessmentForm) {
+        this.assessmentForm = assessmentForm;
+    }
+
+    public String getTitle() {
+        return title;
+    }
+
+    public void setTitle(String title) {
+        this.title = title;
+    }
+
+    public String getSponsoringAgency() {
+        return sponsoringAgency;
+    }
+
+    public void setSponsoringAgency(String sponsoringAgency) {
+        this.sponsoringAgency = sponsoringAgency;
+    }
+
+    public String getDuration() {
+        return duration;
+    }
+
+    public void setDuration(String duration) {
+        this.duration = duration;
+    }
+
+    public LocalDate getSanctionDate() {
+        return sanctionDate;
+    }
+
+    public void setSanctionDate(LocalDate sanctionDate) {
+        this.sanctionDate = sanctionDate;
+    }
+
+    public String getStatus() {
+        return status;
+    }
+
+    public void setStatus(String status) {
+        this.status = status;
+    }
+
+    public BigDecimal getAmountSanctioned() {
+        return amountSanctioned;
+    }
+
+    public void setAmountSanctioned(BigDecimal amountSanctioned) {
+        this.amountSanctioned = amountSanctioned;
+    }
+
+    public String getProjectType() {
+        return projectType;
+    }
+
+    public void setProjectType(String projectType) {
+        this.projectType = projectType;
+    }
+
+    public BigDecimal getSelfApiScore() {
+        return selfApiScore;
+    }
+
+    public void setSelfApiScore(BigDecimal selfApiScore) {
+        this.selfApiScore = selfApiScore;
+    }
+
+    public BigDecimal getHodApiScore() {
+        return hodApiScore;
+    }
+
+    public void setHodApiScore(BigDecimal hodApiScore) {
+        this.hodApiScore = hodApiScore;
+    }
+
+    public Set<ProjectInvestigator> getInvestigators() {
+        return investigators;
+    }
+
+    public void setInvestigators(Set<ProjectInvestigator> investigators) {
+        this.investigators = investigators;
+    }
+}
+package com.example.api_score.model;
+
+import jakarta.persistence.*;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+@Getter
+@Setter
+@NoArgsConstructor
+@Entity
+@Table(name = "guidance_supervisors")
+public class GuidanceSupervisor {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "supervisor_id")
+    private Long supervisorId;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "guidance_id", nullable = false)
+    private ResearchGuidance researchGuidance;
+
+    @Column(name = "name", nullable = false)
+    private String name;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "supervisor_role")
+    private SupervisorRole role;
+
+    public enum SupervisorRole {
+        MAIN,
+        JOINT
+    }
+}
+package com.example.api_score.model;
+
+import jakarta.persistence.*;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+@Getter
+@Setter
+@NoArgsConstructor
+@Entity
+@Table(name = "project_investigators")
+public class ProjectInvestigator {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "investigator_id")
+    private Long investigatorId;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "project_id", nullable = false)
+    private ResearchProject researchProject;
+
+    @Column(name = "name", nullable = false)
+    private String name;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "investigator_role")
+    private InvestigatorRole role;
+
+    public enum InvestigatorRole {
+        CHIEF,
+        CO
+    }
+}
+package com.example.api_score.model;
+
+import jakarta.persistence.*;
+import java.util.Date;
+
+@Entity
+@Table(name = "documents")
+public class Document {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "document_id")
+    private Long documentId;
+
+    @ManyToOne
+    @JoinColumn(name = "form_id", referencedColumnName = "form_id")
+    private AssessmentForm assessmentForm;
+
+    @Column(name = "document_type")
+    private String documentType;
+
+    @Column(name = "file_name")
+    private String fileName;
+
+    @Column(name = "file_path")
+    private String filePath;
+
+    @Column(name = "uploaded_at")
+    @Temporal(TemporalType.TIMESTAMP)
+    private Date uploadedAt;
+
+    // Getters and Setters
+    public Long getDocumentId() {
+        return documentId;
+    }
+
+    public void setDocumentId(Long documentId) {
+        this.documentId = documentId;
+    }
+
+    public AssessmentForm getAssessmentForm() {
+        return assessmentForm;
+    }
+
+    public void setAssessmentForm(AssessmentForm assessmentForm) {
+        this.assessmentForm = assessmentForm;
+    }
+
+    public String getDocumentType() {
+        return documentType;
+    }
+
+    public void setDocumentType(String documentType) {
+        this.documentType = documentType;
+    }
+
+    public String getFileName() {
+        return fileName;
+    }
+
+    public void setFileName(String fileName) {
+        this.fileName = fileName;
+    }
+
+    public String getFilePath() {
+        return filePath;
+    }
+
+    public void setFilePath(String filePath) {
+        this.filePath = filePath;
+    }
+
+    public Date getUploadedAt() {
+        return uploadedAt;
+    }
+
+    public void setUploadedAt(Date uploadedAt) {
+        this.uploadedAt = uploadedAt;
+    }
+}
+package com.example.api_score.model;
+
+import jakarta.persistence.*;
+import java.math.BigDecimal;
+
+@Entity
+@Table(name = "activities")
+public class Activity {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "activity_id")
+    private Long activityId;
+
+    @ManyToOne
+    @JoinColumn(name = "form_id", referencedColumnName = "form_id")
+    private AssessmentForm assessmentForm;
+
+    @Column(name = "category")
+    private String category;
+
+    @Column(name = "description")
+    private String description;
+
+    @Column(name = "role")
+    private String role;
+
+    @Column(name = "self_api_score")
+    private BigDecimal selfApiScore;
+
+    @Column(name = "hod_api_score")
+    private BigDecimal hodApiScore;
+
+    @Column(name = "hod_remarks")
+    private String hodRemarks;
+
+    // Getters and Setters
+    public Long getActivityId() {
+        return activityId;
+    }
+
+    public void setActivityId(Long activityId) {
+        this.activityId = activityId;
+    }
+
+    public AssessmentForm getAssessmentForm() {
+        return assessmentForm;
+    }
+
+    public void setAssessmentForm(AssessmentForm assessmentForm) {
+        this.assessmentForm = assessmentForm;
+    }
+
+    public String getCategory() {
+        return category;
+    }
+
+    public void setCategory(String category) {
+        this.category = category;
+    }
+
+    public String getDescription() {
+        return description;
+    }
+
+    public void setDescription(String description) {
+        this.description = description;
+    }
+
+    public String getRole() {
+        return role;
+    }
+
+    public void setRole(String role) {
+        this.role = role;
+    }
+
+    public BigDecimal getSelfApiScore() {
+        return selfApiScore;
+    }
+
+    public void setSelfApiScore(BigDecimal selfApiScore) {
+        this.selfApiScore = selfApiScore;
+    }
+
+    public BigDecimal getHodApiScore() {
+        return hodApiScore;
+    }
+
+    public void setHodApiScore(BigDecimal hodApiScore) {
+        this.hodApiScore = hodApiScore;
+    }
+
+    public String getHodRemarks() {
+        return hodRemarks;
+    }
+
+    public void setHodRemarks(String hodRemarks) {
+        this.hodRemarks = hodRemarks;
+    }
+}
+package com.example.api_score.model;
+
+import jakarta.persistence.*;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+@Getter
+@Setter
+@NoArgsConstructor
+@Entity
+@Table(name = "examination_duties")
+public class ExaminationDuty {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "duty_id")
+    private Long dutyId;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "form_id", nullable = false)
+    private AssessmentForm assessmentForm;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "activity_type")
+    private ActivityType activityType;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "class_type")
+    private ClassType classType;
+
+    private Integer t1Count;
+    private Integer t2Count;
+    private Integer t3Count;
+    private Integer allottedCount;
+    private Integer performedCount;
+
+    public enum ActivityType {
+        Q_PAPER_SET,
+        EVALUATED,
+        PRACTICAL_EXAM,
+        INVIGILATION
+    }
+
+    public enum ClassType {
+        UG,
+        PG
+    }
+}
+package com.example.api_score.model;
+
+import jakarta.persistence.*;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+@Getter
+@Setter
+@NoArgsConstructor
+@Entity
+@Table(name = "patents_and_products")
+public class PatentAndProduct {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "patent_id")
+    private Long patentId;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "form_id", nullable = false)
+    private AssessmentForm assessmentForm;
+
+    @Column(nullable = false)
+    private String title;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private Level level;
+
+    @Column(columnDefinition="TEXT")
+    private String details;
+
+    public enum Level {
+        NATIONAL,
+        INTERNATIONAL
+    }
+}
+package com.example.api_score.model;
+
+import com.example.api_score.appUser.AppUser;
+import jakarta.persistence.*;
+import java.math.BigDecimal;
+import java.util.Date;
+
+@Entity
+@Table(name = "form_reviews")
+public class FormReview {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "review_id")
+    private Long reviewId;
+
+    @ManyToOne
+    @JoinColumn(name = "form_id", referencedColumnName = "form_id")
+    private AssessmentForm assessmentForm;
+
+    @ManyToOne
+    @JoinColumn(name = "reviewer_id", referencedColumnName = "user_id")
+    private AppUser reviewer;
+
+    @Column(name = "reviewer_role")
+    private String reviewerRole;
+
+    @Column(name = "overall_remarks")
+    private String overallRemarks;
+
+    @Column(name = "verified_api_score")
+    private BigDecimal verifiedApiScore;
+
+    @Column(name = "reviewed_at")
+    @Temporal(TemporalType.TIMESTAMP)
+    private Date reviewedAt;
+
+    // Getters and Setters
+    public Long getReviewId() {
+        return reviewId;
+    }
+
+    public void setReviewId(Long reviewId) {
+        this.reviewId = reviewId;
+    }
+
+    public AssessmentForm getAssessmentForm() {
+        return assessmentForm;
+    }
+
+    public void setAssessmentForm(AssessmentForm assessmentForm) {
+        this.assessmentForm = assessmentForm;
+    }
+
+    public AppUser getReviewer() {
+        return reviewer;
+    }
+
+    public void setReviewer(AppUser reviewer) {
+        this.reviewer = reviewer;
+    }
+
+    public String getReviewerRole() {
+        return reviewerRole;
+    }
+
+    public void setReviewerRole(String reviewerRole) {
+        this.reviewerRole = reviewerRole;
+    }
+
+    public String getOverallRemarks() {
+        return overallRemarks;
+    }
+
+    public void setOverallRemarks(String overallRemarks) {
+        this.overallRemarks = overallRemarks;
+    }
+
+    public BigDecimal getVerifiedApiScore() {
+        return verifiedApiScore;
+    }
+
+    public void setVerifiedApiScore(BigDecimal verifiedApiScore) {
+        this.verifiedApiScore = verifiedApiScore;
+    }
+
+    public Date getReviewedAt() {
+        return reviewedAt;
+    }
+
+    public void setReviewedAt(Date reviewedAt) {
+        this.reviewedAt = reviewedAt;
+    }
+}
+package com.example.api_score.model;
+
+import jakarta.persistence.*;
+import java.math.BigDecimal;
+
+@Entity
+@Table(name = "courses_taught")
+public class CourseTaught {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "course_id")
+    private Long courseId;
+
+    @ManyToOne
+    @JoinColumn(name = "form_id", referencedColumnName = "form_id")
+    private AssessmentForm assessmentForm;
+
+    @Column(name = "semester")
+    private String semester;
+
+    @Column(name = "course_code")
+    private String courseCode;
+
+    @Column(name = "course_title")
+    private String courseTitle;
+
+    @Column(name = "contact_hours_per_week")
+    private Integer contactHoursPerWeek;
+
+    @Column(name = "scheduled_hours")
+    private Integer scheduledHours;
+
+    @Column(name = "engaged_hours")
+    private Integer engagedHours;
+
+    @Column(name = "self_api_score")
+    private BigDecimal selfApiScore;
+
+    @Column(name = "hod_api_score")
+    private BigDecimal hodApiScore;
+
+    @Column(name = "hod_remarks")
+    private String hodRemarks;
+
+    @Column(name = "knowledge_resources_consulted", columnDefinition="TEXT")
+    private String knowledgeResourcesConsulted;
+
+    @Column(name = "knowledge_resources_prescribed", columnDefinition="TEXT")
+    private String knowledgeResourcesPrescribed;
+
+    @Column(name = "additional_resources_provided", columnDefinition="TEXT")
+    private String additionalResourcesProvided;
+
+    @Column(name = "innovative_teaching_methods", columnDefinition="TEXT")
+    private String innovativeTeachingMethods;
+
+    @Column(name = "syllabus_modifications", columnDefinition="TEXT")
+    private String syllabusModifications;
+
+    @Column(name = "beyond_syllabus_coverage", columnDefinition="TEXT")
+    private String beyondSyllabusCoverage;
+
+    // Getters and Setters
+    public Long getCourseId() {
+        return courseId;
+    }
+
+    public void setCourseId(Long courseId) {
+        this.courseId = courseId;
+    }
+
+    public AssessmentForm getAssessmentForm() {
+        return assessmentForm;
+    }
+
+    public void setAssessmentForm(AssessmentForm assessmentForm) {
+        this.assessmentForm = assessmentForm;
+    }
+
+    public String getSemester() {
+        return semester;
+    }
+
+    public void setSemester(String semester) {
+        this.semester = semester;
+    }
+
+    public String getCourseCode() {
+        return courseCode;
+    }
+
+    public void setCourseCode(String courseCode) {
+        this.courseCode = courseCode;
+    }
+
+    public String getCourseTitle() {
+        return courseTitle;
+    }
+
+    public void setCourseTitle(String courseTitle) {
+        this.courseTitle = courseTitle;
+    }
+
+    public Integer getContactHoursPerWeek() {
+        return contactHoursPerWeek;
+    }
+
+    public void setContactHoursPerWeek(Integer contactHoursPerWeek) {
+        this.contactHoursPerWeek = contactHoursPerWeek;
+    }
+
+    public Integer getScheduledHours() {
+        return scheduledHours;
+    }
+
+    public void setScheduledHours(Integer scheduledHours) {
+        this.scheduledHours = scheduledHours;
+    }
+
+    public Integer getEngagedHours() {
+        return engagedHours;
+    }
+
+    public void setEngagedHours(Integer engagedHours) {
+        this.engagedHours = engagedHours;
+    }
+
+    public BigDecimal getSelfApiScore() {
+        return selfApiScore;
+    }
+
+    public void setSelfApiScore(BigDecimal selfApiScore) {
+        this.selfApiScore = selfApiScore;
+    }
+
+    public BigDecimal getHodApiScore() {
+        return hodApiScore;
+    }
+
+    public void setHodApiScore(BigDecimal hodApiScore) {
+        this.hodApiScore = hodApiScore;
+    }
+
+    public String getHodRemarks() {
+        return hodRemarks;
+    }
+
+    public void setHodRemarks(String hodRemarks) {
+        this.hodRemarks = hodRemarks;
+    }
+
+    public String getKnowledgeResourcesConsulted() {
+        return knowledgeResourcesConsulted;
+    }
+
+    public void setKnowledgeResourcesConsulted(String knowledgeResourcesConsulted) {
+        this.knowledgeResourcesConsulted = knowledgeResourcesConsulted;
+    }
+
+    public String getKnowledgeResourcesPrescribed() {
+        return knowledgeResourcesPrescribed;
+    }
+
+    public void setKnowledgeResourcesPrescribed(String knowledgeResourcesPrescribed) {
+        this.knowledgeResourcesPrescribed = knowledgeResourcesPrescribed;
+    }
+
+    public String getAdditionalResourcesProvided() {
+        return additionalResourcesProvided;
+    }
+
+    public void setAdditionalResourcesProvided(String additionalResourcesProvided) {
+        this.additionalResourcesProvided = additionalResourcesProvided;
+    }
+
+    public String getInnovativeTeachingMethods() {
+        return innovativeTeachingMethods;
+    }
+
+    public void setInnovativeTeachingMethods(String innovativeTeachingMethods) {
+        this.innovativeTeachingMethods = innovativeTeachingMethods;
+    }
+
+    public String getSyllabusModifications() {
+        return syllabusModifications;
+    }
+
+    public void setSyllabusModifications(String syllabusModifications) {
+        this.syllabusModifications = syllabusModifications;
+    }
+
+    public String getBeyondSyllabusCoverage() {
+        return beyondSyllabusCoverage;
+    }
+
+    public void setBeyondSyllabusCoverage(String beyondSyllabusCoverage) {
+        this.beyondSyllabusCoverage = beyondSyllabusCoverage;
+    }
+}
+package com.example.api_score.model;
+
+import jakarta.persistence.*;
+import java.math.BigDecimal;
+import java.util.Date;
+
+@Entity
+@Table(name = "training_programs")
+public class TrainingProgram {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "program_id")
+    private Long programId;
+
+    @ManyToOne
+    @JoinColumn(name = "form_id", referencedColumnName = "form_id")
+    private AssessmentForm assessmentForm;
+
+    @Column(name = "title")
+    private String title;
+
+    @Column(name = "start_date")
+    @Temporal(TemporalType.DATE)
+    private Date startDate;
+
+    @Column(name = "end_date")
+    @Temporal(TemporalType.DATE)
+    private Date endDate;
+
+    @Column(name = "duration_days")
+    private Integer durationDays;
+
+    @Column(name = "sponsoring_agency")
+    private String sponsoringAgency;
+
+    @Column(name = "organization")
+    private String organization;
+
+    @Column(name = "place")
+    private String place;
+
+    @Column(name = "participation_type")
+    private String participationType;
+
+    @Column(name = "role")
+    private String role;
+
+    @Column(name = "self_api_score")
+    private BigDecimal selfApiScore;
+
+    @Column(name = "hod_api_score")
+    private BigDecimal hodApiScore;
+
+    @Column(name = "hod_remarks")
+    private String hodRemarks;
+
+    // Getters and Setters
+    public Long getProgramId() {
+        return programId;
+    }
+
+    public void setProgramId(Long programId) {
+        this.programId = programId;
+    }
+
+    public AssessmentForm getAssessmentForm() {
+        return assessmentForm;
+    }
+
+    public void setAssessmentForm(AssessmentForm assessmentForm) {
+        this.assessmentForm = assessmentForm;
+    }
+
+    public String getTitle() {
+        return title;
+    }
+
+    public void setTitle(String title) {
+        this.title = title;
+    }
+
+    public Date getStartDate() {
+        return startDate;
+    }
+
+    public void setStartDate(Date startDate) {
+        this.startDate = startDate;
+    }
+
+    public Date getEndDate() {
+        return endDate;
+    }
+
+    public void setEndDate(Date endDate) {
+        this.endDate = endDate;
+    }
+
+    public Integer getDurationDays() {
+        return durationDays;
+    }
+
+    public void setDurationDays(Integer durationDays) {
+        this.durationDays = durationDays;
+    }
+
+    public String getSponsoringAgency() {
+        return sponsoringAgency;
+    }
+
+    public void setSponsoringAgency(String sponsoringAgency) {
+        this.sponsoringAgency = sponsoringAgency;
+    }
+
+    public String getOrganization() {
+        return organization;
+    }
+
+    public void setOrganization(String organization) {
+        this.organization = organization;
+    }
+
+    public String getPlace() {
+        return place;
+    }
+
+    public void setPlace(String place) {
+        this.place = place;
+    }
+
+    public String getParticipationType() {
+        return participationType;
+    }
+
+    public void setParticipationType(String participationType) {
+        this.participationType = participationType;
+    }
+
+    public String getRole() {
+        return role;
+    }
+
+    public void setRole(String role) {
+        this.role = role;
+    }
+
+    public BigDecimal getSelfApiScore() {
+        return selfApiScore;
+    }
+
+    public void setSelfApiScore(BigDecimal selfApiScore) {
+        this.selfApiScore = selfApiScore;
+    }
+
+    public BigDecimal getHodApiScore() {
+        return hodApiScore;
+    }
+
+    public void setHodApiScore(BigDecimal hodApiScore) {
+        this.hodApiScore = hodApiScore;
+    }
+
+    public String getHodRemarks() {
+        return hodRemarks;
+    }
+
+    public void setHodRemarks(String hodRemarks) {
+        this.hodRemarks = hodRemarks;
+    }
+}
+package com.example.api_score.repository;
+
+import com.example.api_score.model.ResearchGuidance;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public interface ResearchGuidanceRepository extends JpaRepository<ResearchGuidance, Long> {
+}
+package com.example.api_score.repository;
+
+import com.example.api_score.model.TrainingProgram;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public interface TrainingProgramRepository extends JpaRepository<TrainingProgram, Long> {
+}
+package com.example.api_score.repository;
+
+import com.example.api_score.model.FacultyProfile;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public interface FacultyProfileRepository extends JpaRepository<FacultyProfile, Long> {
+}
+package com.example.api_score.repository;
+
+import com.example.api_score.model.BookChapter;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public interface BookChapterRepository extends JpaRepository<BookChapter, Long> {
+}
+package com.example.api_score.repository;
+
+import com.example.api_score.model.Document;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public interface DocumentRepository extends JpaRepository<Document, Long> {
+}
+package com.example.api_score.repository;
+
+import com.example.api_score.model.CourseTaught;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public interface CourseTaughtRepository extends JpaRepository<CourseTaught, Long> {
+}
+package com.example.api_score.repository;
+
+import com.example.api_score.model.ResearchPaper;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public interface ResearchPaperRepository extends JpaRepository<ResearchPaper, Long> {
+}
+package com.example.api_score.repository;
+
+import com.example.api_score.model.ResearchProject;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public interface ResearchProjectRepository extends JpaRepository<ResearchProject, Long> {
+}
+package com.example.api_score.repository;
+
+import com.example.api_score.model.ApiScoreSummary;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public interface ApiScoreSummaryRepository extends JpaRepository<ApiScoreSummary, Long> {
+}
+package com.example.api_score.repository;
+
+import com.example.api_score.model.FormReview;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public interface FormReviewRepository extends JpaRepository<FormReview, Long> {
+}
+package com.example.api_score.repository;
+
+import com.example.api_score.model.Activity;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public interface ActivityRepository extends JpaRepository<Activity, Long> {
+}
+package com.example.api_score.repository;
+
+import com.example.api_score.appUser.AppUser;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Optional;
+
+@Repository
+@Transactional(readOnly = true)
+public interface UserRepository extends JpaRepository<AppUser, Long> {
+
+    Optional<AppUser> findByEmail(String email);
+
+    @Transactional
+    @Modifying
+    @Query("UPDATE AppUser a " +
+            "SET a.enabled = TRUE WHERE a.email = ?1")
+    int enableAppUser(String email);
+}
+package com.example.api_score.repository;
+
+import com.example.api_score.model.AssessmentForm;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public interface AssessmentFormRepository extends JpaRepository<AssessmentForm, Long> {
+}
+package com.example.api_score.repository;
+
+import com.example.api_score.model.ProfessionalMembership;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public interface ProfessionalMembershipRepository extends JpaRepository<ProfessionalMembership, Long> {
+}
+package com.example.api_score.email;
+
+import jakarta.mail.MessagingException;
+import jakarta.mail.internet.MimeMessage;
+import lombok.AllArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.MimeMessageHelper;
+import org.springframework.scheduling.annotation.Async;
+import org.springframework.stereotype.Service;
+
+@Service
+@AllArgsConstructor
+public class EmailService implements EmailSender{
+
+    private final static Logger LOGGER = LoggerFactory
+            .getLogger(EmailService.class);
+
+    private final JavaMailSender mailSender;
+
+    @Override
+    @Async
+    public void send(String to, String email) {
+        try {
+            MimeMessage mimeMessage = mailSender.createMimeMessage();
+            MimeMessageHelper helper =
+                    new MimeMessageHelper(mimeMessage, "utf-8");
+            helper.setText(email, true);
+            helper.setTo(to);
+            helper.setSubject("Confirm your email");
+            helper.setFrom("hello@amigoscode.com");
+            mailSender.send(mimeMessage);
+        } catch (MessagingException e) {
+            LOGGER.error("failed to send email", e);
+            throw new IllegalStateException("failed to send email");
+        }
+    }
+}
+package com.example.api_score.email;
+
+public interface EmailSender {
+    void send(String to, String email);
+}
+package com.example.api_score.scoring;
+
+import com.example.api_score.model.AssessmentForm;
+
+public interface ScoreCalculator {
+    void calculateScore(AssessmentForm form);
+}
+package com.example.api_score.scoring;
+
+import com.example.api_score.model.AssessmentForm;
+import com.example.api_score.repository.AssessmentFormRepository;
+import lombok.AllArgsConstructor;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+
+@Service
+@AllArgsConstructor
+public class ApiScoreOrchestrator {
+
+    private final AssessmentFormRepository assessmentFormRepository;
+    private final List<ScoreCalculator> scoreCalculators;
+
+    public void calculateApiScore(Long formId) {
+        AssessmentForm form = assessmentFormRepository.findById(formId)
+                .orElseThrow(() -> new IllegalStateException("Assessment form not found with id: " + formId));
+
+        for (ScoreCalculator calculator : scoreCalculators) {
+            calculator.calculateScore(form);
+        }
+
+        assessmentFormRepository.save(form);
+    }
+}
+package com.example.api_score.appUser;
+
+public enum AppUserRole {
+    USER,
+    FACULTY,
+    HOD,
+    DEAN,
+    VC
+}
+package com.example.api_score.appUser;
+
+import jakarta.persistence.*;
+import lombok.EqualsAndHashCode;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.userdetails.UserDetails;
+
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Date;
+
+@Getter
+@Setter
+@EqualsAndHashCode
+@NoArgsConstructor
+@Entity
+@Table(name = "users")
+public class AppUser implements UserDetails {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "user_id")
+    private Long id;
+
+    @Column(name = "first_name", nullable = false)
+    private String firstName;
+
+    @Column(name = "last_name", nullable = false)
+    private String lastName;
+    
+    @Column(name = "email", unique = true, nullable = false)
+    private String email;
+    
+    @Column(name = "password_hash", nullable = false)
+    private String password;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "role", nullable = false)
+    private AppUserRole appUserRole;
+
+    @Column(name = "department")
+    private String department;
+
+    @Column(name = "designation")
+    private String designation;
+
+    @Column(name = "joining_date")
+    @Temporal(TemporalType.DATE)
+    private Date joiningDate;
+
+    @Column(name = "created_at", updatable = false)
+    @Temporal(TemporalType.TIMESTAMP)
+    private Date createdAt;
+
+    private Boolean locked = false;
+    private Boolean enabled = false;
+
+    public AppUser(String firstName,
+                   String lastName,
+                   String email,
+                   String password,
+                   AppUserRole appUserRole) {
+        this.firstName = firstName;
+        this.lastName = lastName;
+        this.email = email;
+        this.password = password;
+        this.appUserRole = appUserRole;
+    }
+
+    @Override
+    public Collection<? extends GrantedAuthority> getAuthorities() {
+        SimpleGrantedAuthority authority =
+                new SimpleGrantedAuthority(appUserRole.name());
+        return Collections.singletonList(authority);
+    }
+
+    @Override
+    public String getPassword() {
+        return password;
+    }
+
+    @Override
+    public String getUsername() {
+        return email;
+    }
+
+    @Override
+    public boolean isAccountNonExpired() {
+        return true;
+    }
+
+    @Override
+    public boolean isAccountNonLocked() {
+        return !locked;
+    }
+
+    @Override
+    public boolean isCredentialsNonExpired() {
+        return true;
+    }
+
+    @Override
+    public boolean isEnabled() {
+        return enabled;
+    }
+}
+package com.example.api_score.exception;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.ResponseStatus;
+
+@ResponseStatus(value = HttpStatus.NOT_FOUND)
+public class ResourceNotFoundException extends RuntimeException {
+
+    private static final long serialVersionUID = 1L;
+
+    public ResourceNotFoundException(String message) {
+        super(message);
+    }
+}
+package com.example.api_score.registration;
+
+import lombok.AllArgsConstructor;
+import lombok.EqualsAndHashCode;
+import lombok.Getter;
+import lombok.ToString;
+
+@Getter
+@AllArgsConstructor
+@EqualsAndHashCode
+@ToString
+public class RegistrationRequest {
+    private final String firstName;
+    private final String lastName;
+    private final String email;
+    private final String password;
+}
+package com.example.api_score.registration;
+
+import org.springframework.stereotype.Service;
+
+import java.util.function.Predicate;
+import java.util.regex.Pattern;
+
+@Service
+public class EmailValidator implements Predicate<String> {
+    private static final Predicate<String> IS_EMAIL_VALID =
+            Pattern.compile(
+                    "^[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,6}$",
+                    Pattern.CASE_INSENSITIVE
+            ).asPredicate();
+    @Override
+    public boolean test(String s) {
+        return IS_EMAIL_VALID.test(s);
+    }
+}
+package com.example.api_score.registration.token;
+
+import lombok.AllArgsConstructor;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDateTime;
+import java.util.Optional;
+
+@Service
+@AllArgsConstructor
+public class ConfirmationTokenService {
+
+    private final ConfirmationTokenRepository confirmationTokenRepository;
+
+    public void saveConfirmationToken(ConfirmationToken token) {
+        confirmationTokenRepository.save(token);
+    }
+
+    public Optional<ConfirmationToken> getToken(String token) {
+        return confirmationTokenRepository.findByToken(token);
+    }
+
+    public int setConfirmedAt(String token) {
+        return confirmationTokenRepository.updateConfirmedAt(
+                token, LocalDateTime.now());
+    }
+}
+package com.example.api_score.registration.token;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.util.Optional;
+
+@Repository
+@Transactional(readOnly = true)
+public interface ConfirmationTokenRepository
+        extends JpaRepository<ConfirmationToken, Long> {
+
+    Optional<ConfirmationToken> findByToken(String token);
+
+    @Transactional
+    @Modifying
+    @Query("UPDATE ConfirmationToken c " +
+            "SET c.confirmedAt = ?2 " +
+            "WHERE c.token = ?1")
+    int updateConfirmedAt(String token,
+                          LocalDateTime confirmedAt);
+}
+package com.example.api_score.registration.token;
+
+import com.example.api_score.appUser.AppUser;
+import jakarta.persistence.*;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+import java.time.LocalDateTime;
+
+@Getter
+@Setter
+@NoArgsConstructor
+@Entity
+public class ConfirmationToken {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(nullable = false)
+    private String token;
+
+    @Column(nullable = false)
+    private LocalDateTime createdAt;
+
+    @Column(nullable = false)
+    private LocalDateTime expiresAt;
+
+    private LocalDateTime confirmedAt;
+
+    @ManyToOne
+    @JoinColumn(
+            nullable = false,
+            name = "user_id"
+    )
+    private AppUser appUser;
+
+    public ConfirmationToken(String token,
+                             LocalDateTime createdAt,
+                             LocalDateTime expiresAt,
+                             AppUser appUser) {
+        this.token = token;
+        this.createdAt = createdAt;
+        this.expiresAt = expiresAt;
+        this.appUser = appUser;
+    }
+}
+package com.example.api_score.registration;
+
+import com.example.api_score.appUser.AppUser;
+import com.example.api_score.appUser.AppUserRole;
+import com.example.api_score.email.EmailSender;
+import com.example.api_score.registration.token.ConfirmationToken;
+import com.example.api_score.registration.token.ConfirmationTokenService;
+import com.example.api_score.service.UserService;
+import lombok.AllArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+
+@Service
+@AllArgsConstructor
+public class RegistrationService {
+
+    private final UserService userService;
+    private final EmailValidator emailValidator;
+    private final ConfirmationTokenService confirmationTokenService;
+    private final EmailSender emailSender;
+
+    public String register(RegistrationRequest request) {
+        boolean isValidEmail = emailValidator.
+                test(request.getEmail());
+
+        if (!isValidEmail) {
+            throw new IllegalStateException("email not valid");
+        }
+
+        String token = userService.signUpUser(
+                new AppUser(
+                        request.getFirstName(),
+                        request.getLastName(),
+                        request.getEmail(),
+                        request.getPassword(),
+                        AppUserRole.USER
+                )
+        );
+
+        String link = "http://localhost:8080/api/v1/registration/confirm?token=" + token;
+        emailSender.send(
+                request.getEmail(),
+                buildEmail(request.getFirstName(), link));
+
+        return token;
+    }
+
+    @Transactional
+    public String confirmToken(String token) {
+        ConfirmationToken confirmationToken = confirmationTokenService
+                .getToken(token)
+                .orElseThrow(() ->
+                        new IllegalStateException("token not found"));
+
+        if (confirmationToken.getConfirmedAt() != null) {
+            throw new IllegalStateException("email already confirmed");
+        }
+
+        LocalDateTime expiredAt = confirmationToken.getExpiresAt();
+
+        if (expiredAt.isBefore(LocalDateTime.now())) {
+            throw new IllegalStateException("token expired");
+        }
+
+        confirmationTokenService.setConfirmedAt(token);
+        userService.enableAppUser(
+                confirmationToken.getAppUser().getEmail());
+        return "confirmed";
+    }
+
+    private String buildEmail(String name, String link) {
+        return "<div style=\"font-family:Helvetica,Arial,sans-serif;font-size:16px;margin:0;color:#0b0c0c\">\n" +
+                "\n" +
+                "<span style=\"display:none;font-size:1px;color:#fff;max-height:0\"></span>\n" +
+                "\n" +
+                "  <table role=\"presentation\" width=\"100%\" style=\"border-collapse:collapse;min-width:100%;width:100%!important\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\">\n" +
+                "    <tbody><tr>\n" +
+                "      <td width=\"100%\" height=\"53\" bgcolor=\"#0b0c0c\">\n" +
+                "        \n" +
+                "        <table role=\"presentation\" width=\"100%\" style=\"border-collapse:collapse;max-width:580px\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" align=\"center\">\n" +
+                "          <tbody><tr>\n" +
+                "            <td width=\"70\" bgcolor=\"#0b0c0c\" valign=\"middle\">\n" +
+                "                <table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border-collapse:collapse\">\n" +
+                "                  <tbody><tr>\n" +
+                "                    <td style=\"padding-left:10px\">\n" +
+                "                  \n" +
+                "                    </td>\n" +
+                "                    <td style=\"font-size:28px;line-height:1.315789474;Margin-top:4px;padding-left:10px\">\n" +
+                "                      <span style=\"font-family:Helvetica,Arial,sans-serif;font-weight:700;color:#ffffff;text-decoration:none;vertical-align:top;display:inline-block\">Confirm your email</span>\n" +
+                "                    </td>\n" +
+                "                  </tr>\n" +
+                "                </tbody></table>\n" +
+                "              </a>\n" +
+                "            </td>\n" +
+                "          </tr>\n" +
+                "        </tbody></table>\n" +
+                "        \n" +
+                "      </td>\n" +
+                "    </tr>\n" +
+                "  </tbody></table>\n" +
+                "  <table role=\"presentation\" class=\"m_-6186904992287805515content\" align=\"center\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border-collapse:collapse;max-width:580px;width:100%!important\" width=\"100%\">\n" +
+                "    <tbody><tr>\n" +
+                "      <td width=\"10\" height=\"10\" valign=\"middle\"></td>\n" +
+                "      <td>\n" +
+                "        \n" +
+                "                <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border-collapse:collapse\">\n" +
+                "                  <tbody><tr>\n" +
+                "                    <td bgcolor=\"#1D70B8\" width=\"100%\" height=\"10\"></td>\n" +
+                "                  </tr>\n" +
+                "                </tbody></table>\n" +
+                "        \n" +
+                "      </td>\n" +
+                "      <td width=\"10\" valign=\"middle\" height=\"10\"></td>\n" +
+                "    </tr>\n" +
+                "  </tbody></table>\n" +
+                "\n" +
+                "\n" +
+                "\n" +
+                "  <table role=\"presentation\" class=\"m_-6186904992287805515content\" align=\"center\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border-collapse:collapse;max-width:580px;width:100%!important\" width=\"100%\">\n" +
+                "    <tbody><tr>\n" +
+                "      <td height=\"30\"><br></td>\n" +
+                "    </tr>\n" +
+                "    <tr>\n" +
+                "      <td width=\"10\" valign=\"middle\"><br></td>\n" +
+                "      <td style=\"font-family:Helvetica,Arial,sans-serif;font-size:19px;line-height:1.315789474;max-width:560px\">\n" +
+                "        \n" +
+                "            <p style=\"Margin:0 0 20px 0;font-size:19px;line-height:25px;color:#0b0c0c\">Hi " + name + ",</p><p style=\"Margin:0 0 20px 0;font-size:19px;line-height:25px;color:#0b0c0c\"> Thank you for registering. Please click on the below link to activate your account: </p><blockquote style=\"Margin:0 0 20px 0;border-left:10px solid #b1b4b6;padding:15px 0 0.1px 15px;font-size:19px;line-height:25px\"><p style=\"Margin:0 0 20px 0;font-size:19px;line-height:25px;color:#0b0c0c\"> <a href=\"" + link + "\">Activate Now</a> </p></blockquote>\n Link will expire in 15 minutes. <p>See you soon</p>" +
+                "        \n" +
+                "      </td>\n" +
+                "      <td width=\"10\" valign=\"middle\"><br></td>\n" +
+                "    </tr>\n" +
+                "    <tr>\n" +
+                "      <td height=\"30\"><br></td>\n" +
+                "    </tr>\n" +
+                "  </tbody></table><div class=\"yj6qo\"></div><div class=\"adL\">\n" +
+                "\n" +
+                "</div></div>";
+    }
+}
+package com.example.api_score.registration;
+
+import lombok.AllArgsConstructor;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping(path = "api/v1/registration")
+@AllArgsConstructor
+public class RegistrationController {
+
+    private final RegistrationService registrationService;
+
+    @PostMapping
+    public String register(@RequestBody RegistrationRequest request) {
+        return registrationService.register(request);
+    }
+
+    @GetMapping(path = "confirm")
+    public String confirm(@RequestParam("token") String token) {
+        return registrationService.confirmToken(token);
+    }
+
+}
+package com.example.api_score.controller;
+
+import com.example.api_score.model.ProfessionalMembership;
+import com.example.api_score.service.ProfessionalMembershipService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/professional-memberships")
+public class ProfessionalMembershipController {
+
+    @Autowired
+    private ProfessionalMembershipService professionalMembershipService;
+
+    @GetMapping
+    public List<ProfessionalMembership> getAllProfessionalMemberships() {
+        return professionalMembershipService.getAllProfessionalMemberships();
+    }
+
+    @GetMapping("/{id}")
+    public ProfessionalMembership getProfessionalMembershipById(@PathVariable Long id) {
+        return professionalMembershipService.getProfessionalMembershipById(id);
+    }
+
+    @PostMapping
+    public ProfessionalMembership createProfessionalMembership(@RequestBody ProfessionalMembership professionalMembership) {
+        return professionalMembershipService.createProfessionalMembership(professionalMembership);
+    }
+
+    @PutMapping("/{id}")
+    public ProfessionalMembership updateProfessionalMembership(@PathVariable Long id, @RequestBody ProfessionalMembership membershipDetails) {
+        return professionalMembershipService.updateProfessionalMembership(id, membershipDetails);
+    }
+
+    @DeleteMapping("/{id}")
+    public void deleteProfessionalMembership(@PathVariable Long id) {
+        professionalMembershipService.deleteProfessionalMembership(id);
+    }
+}
+package com.example.api_score.controller;
+
+import com.example.api_score.model.AssessmentForm;
+import com.example.api_score.service.AssessmentFormService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/assessment-forms")
+public class AssessmentFormController {
+
+    private final AssessmentFormService assessmentFormService;
+
+    @Autowired
+    public AssessmentFormController(AssessmentFormService assessmentFormService) {
+        this.assessmentFormService = assessmentFormService;
+    }
+
+    @GetMapping
+    public List<AssessmentForm> getAllAssessmentForms() {
+        return assessmentFormService.getAllAssessmentForms();
+    }
+
+    @GetMapping("/{id}")
+    public AssessmentForm getAssessmentFormById(@PathVariable Long id) {
+        return assessmentFormService.getAssessmentFormById(id);
+    }
+
+    @PostMapping
+    public AssessmentForm createAssessmentForm(@RequestBody AssessmentForm assessmentForm) {
+        return assessmentFormService.createAssessmentForm(assessmentForm);
+    }
+
+    @PutMapping("/{id}")
+    public AssessmentForm updateAssessmentForm(@PathVariable Long id, @RequestBody AssessmentForm formDetails) {
+        return assessmentFormService.updateAssessmentForm(id, formDetails);
+    }
+
+    @DeleteMapping("/{id}")
+    public void deleteAssessmentForm(@PathVariable Long id) {
+        assessmentFormService.deleteAssessmentForm(id);
+    }
+}
+package com.example.api_score.controller;
+
+import com.example.api_score.model.CourseTaught;
+import com.example.api_score.service.CourseTaughtService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/courses-taught")
+public class CourseTaughtController {
+
+    private final CourseTaughtService courseTaughtService;
+
+    @Autowired
+    public CourseTaughtController(CourseTaughtService courseTaughtService) {
+        this.courseTaughtService = courseTaughtService;
+    }
+
+    @GetMapping
+    public List<CourseTaught> getAllCoursesTaught() {
+        return courseTaughtService.getAllCoursesTaught();
+    }
+
+    @GetMapping("/{id}")
+    public CourseTaught getCourseTaughtById(@PathVariable Long id) {
+        return courseTaughtService.getCourseTaughtById(id);
+    }
+
+    @PostMapping
+    public CourseTaught createCourseTaught(@RequestBody CourseTaught courseTaught) {
+        return courseTaughtService.createCourseTaught(courseTaught);
+    }
+
+    @PutMapping("/{id}")
+    public CourseTaught updateCourseTaught(@PathVariable Long id, @RequestBody CourseTaught courseDetails) {
+        return courseTaughtService.updateCourseTaught(id, courseDetails);
+    }
+
+    @DeleteMapping("/{id}")
+    public void deleteCourseTaught(@PathVariable Long id) {
+        courseTaughtService.deleteCourseTaught(id);
+    }
+}
+package com.example.api_score.controller;
+
+import com.example.api_score.model.Activity;
+import com.example.api_score.service.ActivityService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/activities")
+public class ActivityController {
+
+    private final ActivityService activityService;
+
+    @Autowired
+    public ActivityController(ActivityService activityService) {
+        this.activityService = activityService;
+    }
+
+    @GetMapping
+    public List<Activity> getAllActivities() {
+        return activityService.getAllActivities();
+    }
+
+    @GetMapping("/{id}")
+    public Activity getActivityById(@PathVariable Long id) {
+        return activityService.getActivityById(id);
+    }
+
+    @PostMapping
+    public Activity createActivity(@RequestBody Activity activity) {
+        return activityService.createActivity(activity);
+    }
+
+    @PutMapping("/{id}")
+    public Activity updateActivity(@PathVariable Long id, @RequestBody Activity activityDetails) {
+        return activityService.updateActivity(id, activityDetails);
+    }
+
+    @DeleteMapping("/{id}")
+    public void deleteActivity(@PathVariable Long id) {
+        activityService.deleteActivity(id);
+    }
+}
+package com.example.api_score.controller;
+
+import com.example.api_score.model.FormReview;
+import com.example.api_score.service.FormReviewService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/form-reviews")
+public class FormReviewController {
+
+    private final FormReviewService formReviewService;
+
+    @Autowired
+    public FormReviewController(FormReviewService formReviewService) {
+        this.formReviewService = formReviewService;
+    }
+
+    @GetMapping
+    public List<FormReview> getAllFormReviews() {
+        return formReviewService.getAllFormReviews();
+    }
+
+    @GetMapping("/{id}")
+    public FormReview getFormReviewById(@PathVariable Long id) {
+        return formReviewService.getFormReviewById(id);
+    }
+
+    @PostMapping
+    public FormReview createFormReview(@RequestBody FormReview formReview) {
+        return formReviewService.createFormReview(formReview);
+    }
+
+    @PutMapping("/{id}")
+    public FormReview updateFormReview(@PathVariable Long id, @RequestBody FormReview reviewDetails) {
+        return formReviewService.updateFormReview(id, reviewDetails);
+    }
+
+    @DeleteMapping("/{id}")
+    public void deleteFormReview(@PathVariable Long id) {
+        formReviewService.deleteFormReview(id);
+    }
+}
+package com.example.api_score.controller;
+
+import com.example.api_score.model.ApiScoreSummary;
+import com.example.api_score.service.ApiScoreSummaryService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/api-score-summaries")
+public class ApiScoreSummaryController {
+
+    private final ApiScoreSummaryService apiScoreSummaryService;
+
+    @Autowired
+    public ApiScoreSummaryController(ApiScoreSummaryService apiScoreSummaryService) {
+        this.apiScoreSummaryService = apiScoreSummaryService;
+    }
+
+    @GetMapping
+    public List<ApiScoreSummary> getAllApiScoreSummaries() {
+        return apiScoreSummaryService.getAllApiScoreSummaries();
+    }
+
+    @GetMapping("/{id}")
+    public ApiScoreSummary getApiScoreSummaryById(@PathVariable Long id) {
+        return apiScoreSummaryService.getApiScoreSummaryById(id);
+    }
+
+    @PostMapping
+    public ApiScoreSummary createApiScoreSummary(@RequestBody ApiScoreSummary apiScoreSummary) {
+        return apiScoreSummaryService.createApiScoreSummary(apiScoreSummary);
+    }
+
+    @PutMapping("/{id}")
+    public ApiScoreSummary updateApiScoreSummary(@PathVariable Long id, @RequestBody ApiScoreSummary summaryDetails) {
+        return apiScoreSummaryService.updateApiScoreSummary(id, summaryDetails);
+    }
+
+    @DeleteMapping("/{id}")
+    public void deleteApiScoreSummary(@PathVariable Long id) {
+        apiScoreSummaryService.deleteApiScoreSummary(id);
+    }
+}
+package com.example.api_score.controller;
+
+import com.example.api_score.appUser.AppUser;
+import com.example.api_score.service.UserService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/users")
+public class UserController {
+
+    private final UserService userService;
+
+    @Autowired
+    public UserController(UserService userService) {
+        this.userService = userService;
+    }
+
+    @GetMapping
+    public List<AppUser> getAllUsers() {
+        return userService.getAllUsers();
+    }
+
+    @GetMapping("/{id}")
+    public AppUser getUserById(@PathVariable Long id) {
+        return userService.getUserById(id);
+    }
+
+    @PostMapping
+    public AppUser createUser(@RequestBody AppUser user) {
+        return userService.createUser(user);
+    }
+
+    @PutMapping("/{id}")
+    public AppUser updateUser(@PathVariable Long id, @RequestBody AppUser userDetails) {
+        return userService.updateUser(id, userDetails);
+    }
+
+    @DeleteMapping("/{id}")
+    public void deleteUser(@PathVariable Long id) {
+        userService.deleteUser(id);
+    }
+}
+package com.example.api_score.controller;
+
+import com.example.api_score.model.Document;
+import com.example.api_score.service.DocumentService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/documents")
+public class DocumentController {
+
+    private final DocumentService documentService;
+
+    @Autowired
+    public DocumentController(DocumentService documentService) {
+        this.documentService = documentService;
+    }
+
+    @GetMapping
+    public List<Document> getAllDocuments() {
+        return documentService.getAllDocuments();
+    }
+
+    @GetMapping("/{id}")
+    public Document getDocumentById(@PathVariable Long id) {
+        return documentService.getDocumentById(id);
+    }
+
+    @PostMapping
+    public Document createDocument(@RequestBody Document document) {
+        return documentService.createDocument(document);
+    }
+
+    @PutMapping("/{id}")
+    public Document updateDocument(@PathVariable Long id, @RequestBody Document documentDetails) {
+        return documentService.updateDocument(id, documentDetails);
+    }
+
+    @DeleteMapping("/{id}")
+    public void deleteDocument(@PathVariable Long id) {
+        documentService.deleteDocument(id);
+    }
+}
+package com.example.api_score.controller;
+
+import com.example.api_score.model.ResearchGuidance;
+import com.example.api_score.service.ResearchGuidanceService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/research-guidances")
+public class ResearchGuidanceController {
+
+    @Autowired
+    private ResearchGuidanceService researchGuidanceService;
+
+    @GetMapping
+    public List<ResearchGuidance> getAllResearchGuidances() {
+        return researchGuidanceService.getAllResearchGuidances();
+    }
+
+    @GetMapping("/{id}")
+    public ResearchGuidance getResearchGuidanceById(@PathVariable Long id) {
+        return researchGuidanceService.getResearchGuidanceById(id);
+    }
+
+    @PostMapping
+    public ResearchGuidance createResearchGuidance(@RequestBody ResearchGuidance researchGuidance) {
+        return researchGuidanceService.createResearchGuidance(researchGuidance);
+    }
+
+    @PutMapping("/{id}")
+    public ResearchGuidance updateResearchGuidance(@PathVariable Long id, @RequestBody ResearchGuidance guidanceDetails) {
+        return researchGuidanceService.updateResearchGuidance(id, guidanceDetails);
+    }
+
+    @DeleteMapping("/{id}")
+    public void deleteResearchGuidance(@PathVariable Long id) {
+        researchGuidanceService.deleteResearchGuidance(id);
+    }
+}
+package com.example.api_score.controller;
+
+import com.example.api_score.model.BookChapter;
+import com.example.api_score.service.BookChapterService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/book-chapters")
+public class BookChapterController {
+
+    private final BookChapterService bookChapterService;
+
+    @Autowired
+    public BookChapterController(BookChapterService bookChapterService) {
+        this.bookChapterService = bookChapterService;
+    }
+
+    @GetMapping
+    public List<BookChapter> getAllBookChapters() {
+        return bookChapterService.getAllBookChapters();
+    }
+
+    @GetMapping("/{id}")
+    public BookChapter getBookChapterById(@PathVariable Long id) {
+        return bookChapterService.getBookChapterById(id);
+    }
+
+    @PostMapping
+    public BookChapter createBookChapter(@RequestBody BookChapter bookChapter) {
+        return bookChapterService.createBookChapter(bookChapter);
+    }
+
+    @PutMapping("/{id}")
+    public BookChapter updateBookChapter(@PathVariable Long id, @RequestBody BookChapter bookChapterDetails) {
+        return bookChapterService.updateBookChapter(id, bookChapterDetails);
+    }
+
+    @DeleteMapping("/{id}")
+    public void deleteBookChapter(@PathVariable Long id) {
+        bookChapterService.deleteBookChapter(id);
+    }
+}
+package com.example.api_score.controller;
+
+import com.example.api_score.model.ResearchPaper;
+import com.example.api_score.service.ResearchPaperService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/research-papers")
+public class ResearchPaperController {
+
+    @Autowired
+    private ResearchPaperService researchPaperService;
+
+    @GetMapping
+    public List<ResearchPaper> getAllResearchPapers() {
+        return researchPaperService.getAllResearchPapers();
+    }
+
+    @GetMapping("/{id}")
+    public ResearchPaper getResearchPaperById(@PathVariable Long id) {
+        return researchPaperService.getResearchPaperById(id);
+    }
+
+    @PostMapping
+    public ResearchPaper createResearchPaper(@RequestBody ResearchPaper researchPaper) {
+        return researchPaperService.createResearchPaper(researchPaper);
+    }
+
+    @PutMapping("/{id}")
+    public ResearchPaper updateResearchPaper(@PathVariable Long id, @RequestBody ResearchPaper paperDetails) {
+        return researchPaperService.updateResearchPaper(id, paperDetails);
+    }
+
+    @DeleteMapping("/{id}")
+    public void deleteResearchPaper(@PathVariable Long id) {
+        researchPaperService.deleteResearchPaper(id);
+    }
+}
+package com.example.api_score.controller;
+
+import com.example.api_score.model.TrainingProgram;
+import com.example.api_score.service.TrainingProgramService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/training-programs")
+public class TrainingProgramController {
+
+    @Autowired
+    private TrainingProgramService trainingProgramService;
+
+    @GetMapping
+    public List<TrainingProgram> getAllTrainingPrograms() {
+        return trainingProgramService.getAllTrainingPrograms();
+    }
+
+    @GetMapping("/{id}")
+    public TrainingProgram getTrainingProgramById(@PathVariable Long id) {
+        return trainingProgramService.getTrainingProgramById(id);
+    }
+
+    @PostMapping
+    public TrainingProgram createTrainingProgram(@RequestBody TrainingProgram trainingProgram) {
+        return trainingProgramService.createTrainingProgram(trainingProgram);
+    }
+
+    @PutMapping("/{id}")
+    public TrainingProgram updateTrainingProgram(@PathVariable Long id, @RequestBody TrainingProgram programDetails) {
+        return trainingProgramService.updateTrainingProgram(id, programDetails);
+    }
+
+    @DeleteMapping("/{id}")
+    public void deleteTrainingProgram(@PathVariable Long id) {
+        trainingProgramService.deleteTrainingProgram(id);
+    }
+}
+package com.example.api_score.controller;
+
+import com.example.api_score.model.ResearchProject;
+import com.example.api_score.service.ResearchProjectService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/research-projects")
+public class ResearchProjectController {
+
+    @Autowired
+    private ResearchProjectService researchProjectService;
+
+    @GetMapping
+    public List<ResearchProject> getAllResearchProjects() {
+        return researchProjectService.getAllResearchProjects();
+    }
+
+    @GetMapping("/{id}")
+    public ResearchProject getResearchProjectById(@PathVariable Long id) {
+        return researchProjectService.getResearchProjectById(id);
+    }
+
+    @PostMapping
+    public ResearchProject createResearchProject(@RequestBody ResearchProject researchProject) {
+        return researchProjectService.createResearchProject(researchProject);
+    }
+
+    @PutMapping("/{id}")
+    public ResearchProject updateResearchProject(@PathVariable Long id, @RequestBody ResearchProject projectDetails) {
+        return researchProjectService.updateResearchProject(id, projectDetails);
+    }
+
+    @DeleteMapping("/{id}")
+    public void deleteResearchProject(@PathVariable Long id) {
+        researchProjectService.deleteResearchProject(id);
+    }
+}
+package com.example.api_score.controller;
+
+import com.example.api_score.model.FacultyProfile;
+import com.example.api_score.service.FacultyProfileService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/faculty-profiles")
+public class FacultyProfileController {
+
+    private final FacultyProfileService facultyProfileService;
+
+    @Autowired
+    public FacultyProfileController(FacultyProfileService facultyProfileService) {
+        this.facultyProfileService = facultyProfileService;
+    }
+
+    @GetMapping
+    public List<FacultyProfile> getAllFacultyProfiles() {
+        return facultyProfileService.getAllFacultyProfiles();
+    }
+
+    @GetMapping("/{id}")
+    public FacultyProfile getFacultyProfileById(@PathVariable Long id) {
+        return facultyProfileService.getFacultyProfileById(id);
+    }
+
+    @PostMapping
+    public FacultyProfile createFacultyProfile(@RequestBody FacultyProfile facultyProfile) {
+        return facultyProfileService.createFacultyProfile(facultyProfile);
+    }
+
+    @PutMapping("/{id}")
+    public FacultyProfile updateFacultyProfile(@PathVariable Long id, @RequestBody FacultyProfile profileDetails) {
+        return facultyProfileService.updateFacultyProfile(id, profileDetails);
+    }
+
+    @DeleteMapping("/{id}")
+    public void deleteFacultyProfile(@PathVariable Long id) {
+        facultyProfileService.deleteFacultyProfile(id);
+    }
+}
